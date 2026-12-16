@@ -19,10 +19,14 @@ func outlineAdd(title string) outline.Op {
 }
 
 // waitText 轮询等待面板出现指定文本（后台探针完成后回填）。
-func waitText(t *testing.T, tt *ui.Tester, want string) {
+// drain 非空时同时执行排队的回填（无窗口上下文的测试环境）。
+func waitText(t *testing.T, tt *ui.Tester, want string, drain ...func()) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
+		for _, d := range drain {
+			d()
+		}
 		tt.Frame()
 		if tt.HasText(want) {
 			return

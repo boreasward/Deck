@@ -65,6 +65,8 @@ type Shell struct {
 	runtimeEditForm                                *runtimeForm
 	// runtimeGeneration 驱动设置页重绘。
 	runtimeGeneration *Signal[int]
+	// agents 是 Agents 页的展示状态。
+	agents *agentsModel
 	// vaultInput / vaultStatus 是设置页的笔记库输入与校验状态。
 	vaultInput, vaultStatus *Signal[string]
 	// sqliteInput 是设置页的 SQLite 路径输入。
@@ -109,6 +111,7 @@ func NewShell(cfg settings.Config) *Shell {
 		sqliteInput:       NewSignal(cfg.SQLite),
 		authorized:        NewSignal(false),
 		runtimeGeneration: NewSignal(0),
+		agents:            &agentsModel{generation: NewSignal(0)},
 		cfg:               cfg,
 		ctx:               ctx,
 		cancel:            cancel,
@@ -126,7 +129,18 @@ func (s *Shell) AttachStore(store *settings.Store) {
 func (s *Shell) Config() settings.Config { return s.cfg }
 
 // ApplyConfig 注入新的设置快照。
-func (s *Shell) ApplyConfig(cfg settings.Config) { s.cfg = cfg }
+// ApplyConfig 注入新的设置快照；hc 路径变化时重启 Agents 轮询并重绘。
+func (s *Shell) ApplyConfig(cfg settings.Config) {
+	s.cfg = cfg
+	if s.agents != nil {
+		s.agents.mu.Lock()
+		changed := s.agents.path != cfg.HCPath
+		s.agents.mu.Unlock()
+		if changed {
+			s.RefreshAgents()
+		}
+	}
+}
 
 // Context 返回外壳的后台上下文。
 func (s *Shell) Context() context.Context { return s.ctx }
@@ -242,13 +256,4 @@ func (s *Shell) runtimeEditorPanel(f *runtimeForm) {
 	})
 }
 
-// agentsPanel 渲染 Agents 页；未配置 hc 或未连接时明确显示。
-func (s *Shell) agentsPanel() {
-	ui.Column().Style(Pad(16), Gap(8)).Children(func() {
-		if s.cfg.HCPath == "" {
-			ui.Text("未连接：尚未配置 hc 路径")
-			return
-		}
-		ui.Text("未连接")
-	})
-}
+// Body 渲染外壳的全部内容，供窗口和测试共用。
