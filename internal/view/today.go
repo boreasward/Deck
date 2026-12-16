@@ -25,6 +25,7 @@ type todayModel struct {
 	prefs              *workspace.Preferences
 	completedExpanded  *ui.Signal[bool]
 	completedShown     int
+	selection          *selectionModel
 }
 
 func (s *Shell) AttachSession(session *workspace.Session) {

@@ -1,0 +1,197 @@
+package view
+
+import (
+	"time"
+
+	"deck/internal/outline"
+)
+
+// selectionModel 维护可见顺序中的多选状态与删除确认倒计时。
+type selectionModel struct {
+	selected map[int]bool
+	anchor   int
+	batch    []int // 待确认的批量删除
+	deadline int64 // 确认截止（毫秒）；0 表示无待确认
+}
+
+func (s *Shell) initSelection() {
+	if s.today != nil && s.today.selection == nil {
+		s.today.selection = &selectionModel{selected: map[int]bool{}}
+	}
+}
+
+// ToggleSelect 按 ⌘/Ctrl 语义切换单项；Shift 按锚点选范围。
+func (s *Shell) ToggleSelect(id int, extend bool) {
+	s.initSelection()
+	m := s.today.selection
+	if extend {
+		if m.anchor == 0 {
+			m.anchor = id
+		}
+		order := s.visibleOrder()
+		lo, hi := orderIndex(order, m.anchor), orderIndex(order, id)
+		if lo > hi {
+			lo, hi = hi, lo
+		}
+		for _, v := range order[lo : hi+1] {
+			m.selected[v] = true
+		}
+		return
+	}
+	if m.selected[id] {
+		delete(m.selected, id)
+	} else {
+		m.selected[id] = true
+		m.anchor = id
+	}
+}
+
+// visibleOrder 返回当前可见行的 ID，主列表在前、已完成区展开项在后。
+func (s *Shell) visibleOrder() []int {
+	m := s.today
+	var order []int
+	if m == nil || m.doc == nil {
+		return nil
+	}
+	proj := outline.Project(m.doc)
+	var walk func(*outline.Node)
+	walk = func(n *outline.Node) {
+		order = append(order, n.ID)
+		for _, c := range n.Children {
+			walk(c)
+		}
+	}
+	for _, n := range m.doc.Roots {
+		count := proj.Progress[n.ID]
+		if n.State == outline.CheckChecked && (count.Total == 0 || count.Done == count.Total) {
+			if !m.completedExpanded.Get() {
+				continue // 折叠的完成树不可见，不参与选择
+			}
+		}
+		walk(n)
+	}
+	return order
+}
+
+func orderIndex(order []int, id int) int {
+	for i, v := range order {
+		if v == id {
+			return i
+		}
+	}
+	return 0
+}
+
+// SelectedCount 返回当前选中数量（批量条显示用）。
+func (s *Shell) SelectedCount() int {
+	s.initSelection()
+	return len(s.today.selection.selected)
+}
+
+// ClearSelection 取消后清零。
+func (s *Shell) ClearSelection() {
+	s.initSelection()
+	s.today.selection.selected = map[int]bool{}
+	s.today.selection.anchor = 0
+}
+
+// CompleteSelected 批量完成：选中的任务及后代全部完成，操作后清空选择。
+func (s *Shell) CompleteSelected() error {
+	s.initSelection()
+	m := s.today
+	var ids []int
+	for id := range m.selection.selected {
+		ids = append(ids, id)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	doc := m.doc
+	ordered := outline.Targets(doc, ids, true)
+	base := m.state
+	err := s.session.Complete(ordered, base)
+	s.loadToday(false)
+	s.ClearSelection()
+	return err
+}
+
+// DeleteSelected 首次点击只进入确认状态；3 秒内再次点击才删除。
+func (s *Shell) DeleteSelected() error {
+	s.initSelection()
+	m := s.today
+	sel := m.selection
+	if sel.deadline == 0 {
+		// 首次：记录待删集合与 3 秒截止。
+		var ids []int
+		for id := range sel.selected {
+			ids = append(ids, id)
+		}
+		sel.batch = ids
+		sel.deadline = timeNowMs() + 3000
+		return nil
+	}
+	if timeNowMs() > sel.deadline {
+		sel.deadline = 0
+		sel.batch = nil
+		return nil
+	}
+	ids := sel.batch
+	sel.deadline = 0
+	sel.batch = nil
+	base := m.state
+	err := s.session.Delete(ids, false, base)
+	s.loadToday(false)
+	s.ClearSelection()
+	return err
+}
+
+// DeleteConfirmPending 报告是否在等待第二次确认。
+func (s *Shell) DeleteConfirmPending() bool {
+	s.initSelection()
+	return s.today.selection.deadline != 0
+}
+
+// ClearCompletedVisible 报告清除入口是否可见。
+func (s *Shell) ClearCompletedVisible() bool {
+	m := s.today
+	if m == nil || m.doc == nil {
+		return false
+	}
+	return len(completedRootIDs(m.doc)) > 0
+}
+
+// completedRootIDs 返回全部已完成根，含尚未展示的条目。
+func completedRootIDs(doc *outline.Document) []int {
+	p := outline.Project(doc)
+	var ids []int
+	for _, n := range doc.Roots {
+		count := p.Progress[n.ID]
+		if n.State == outline.CheckChecked && (count.Total == 0 || count.Done == count.Total) {
+			ids = append(ids, n.ID)
+		}
+	}
+	return ids
+}
+
+// ClickClearCompleted 清除全部已完成条目（含未展示项），保留未完成任务。
+func (s *Shell) ClickClearCompleted() error {
+	m := s.today
+	if m == nil || m.doc == nil {
+		return nil
+	}
+	ids := completedRootIDs(m.doc)
+	base := m.state
+	err := s.session.Delete(ids, true, base)
+	s.loadToday(false)
+	s.ClearSelection()
+	return err
+}
+
+// UndoToday 在 10 秒内撤销最近一批删除。
+func (s *Shell) UndoToday() error {
+	return s.session.Undo()
+}
+
+func timeNowMs() int64 {
+	return time.Now().UnixMilli()
+}
