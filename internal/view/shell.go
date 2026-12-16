@@ -4,6 +4,7 @@ package view
 
 import (
 	"context"
+	"sync"
 	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
@@ -50,8 +51,20 @@ func (p Page) String() string {
 type Shell struct {
 	// Page 是当前显示的页面。
 	Page *Signal[Page]
+	// defaultText 是设置页的默认项文案。
+	defaultText *Signal[string]
 	// cfg 是最近一次注入的设置快照。
 	cfg settings.Config
+	// store 是设置存储；AttachStore 接入后，界面修改回写磁盘。
+	store *settings.Store
+	// runtimes 管理设置页的运行时展示状态。
+	runtimes *runtimesEditor
+	// probeDone 非空时，每次探针完成投递 ID（测试用）。
+	probeDone chan string
+	// postMu 保护 pendingPosts。
+	postMu sync.Mutex
+	// pendingPosts 是窗口外排队的回填函数（测试环境）。
+	pendingPosts []func()
 	// ctx 在 Close 时取消，供后台轮询和定时器监听。
 	ctx    context.Context
 	cancel context.CancelFunc
@@ -65,11 +78,19 @@ type Shell struct {
 func NewShell(cfg settings.Config) *Shell {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Shell{
-		Page:   NewSignal(PageToday),
-		cfg:    cfg,
-		ctx:    ctx,
-		cancel: cancel,
+		Page:        NewSignal(PageToday),
+		defaultText: NewSignal("未设置"),
+		cfg:         cfg,
+		ctx:         ctx,
+		cancel:      cancel,
+		runtimes: &runtimesEditor{views: map[string]*runtimeView{}},
 	}
+}
+
+// AttachStore 接入设置存储，此后界面修改通过 Store 回写。
+func (s *Shell) AttachStore(store *settings.Store) {
+	s.store = store
+	s.SyncRuntimeViews()
 }
 
 // Config 返回当前设置快照。
@@ -119,10 +140,23 @@ func (s *Shell) todayPanel() {
 	})
 }
 
-// settingsPanel 渲染设置页占位；T2/T3/T4/T10 起逐步接通。
+// settingsPanel 渲染设置页：默认项文案与运行时列表；T4/T10 起逐步接通。
 func (s *Shell) settingsPanel() {
 	ui.Column().Style(Pad(16), Gap(8)).Children(func() {
 		ui.Text("设置")
+		ui.Text(s.defaultText)
+		e := s.runtimes
+		e.mu.Lock()
+		order := append([]string(nil), e.order...)
+		views := make(map[string]*runtimeView, len(e.views))
+		for id, rv := range e.views {
+			views[id] = rv
+		}
+		e.mu.Unlock()
+		cfg := s.Config()
+		for _, id := range order {
+			s.runtimePanelRow(id, views[id], cfg)
+		}
 	})
 }
 
