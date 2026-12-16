@@ -39,6 +39,23 @@ func (s *Shell) AttachSession(session *workspace.Session) {
 	}
 }
 
+// todayPrefsFolded 返回 Today 页当前折叠键列表（测试用）。
+func (s *Shell) todayPrefsFolded() []string {
+	if s.today == nil || s.today.prefs == nil {
+		return nil
+	}
+	return s.today.prefs.Folded()
+}
+
+// AttachSessionVault 接入会话并预切换到指定库（测试用）。
+func (s *Shell) AttachSessionVault(session *workspace.Session) error {
+	s.AttachSession(session)
+	if path := s.cfg.Vault; path != "" {
+		return session.Switch(path)
+	}
+	return nil
+}
+
 func (s *Shell) loadToday(initialize bool) {
 	m := s.today
 	if m == nil || s.closed.Load() {

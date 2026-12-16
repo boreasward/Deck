@@ -17,9 +17,23 @@ type rowDraft struct {
 
 func (s *Shell) renderTodayTree(n *outline.Node, depth int) {
 	s.renderTaskRow(n, depth)
+	// 折叠时不渲染后代。
+	if s.foldedNow(n) {
+		return
+	}
 	for _, child := range n.Children {
 		s.renderTodayTree(child, depth+1)
 	}
+}
+
+// foldedNow 按当前投影报告节点是否折叠（无偏好时永为展开）。
+func (s *Shell) foldedNow(n *outline.Node) bool {
+	m := s.today
+	if m == nil || m.doc == nil || m.prefs == nil || len(n.Children) == 0 {
+		return false
+	}
+	p := outline.Project(m.doc)
+	return s.isFolded(p, n)
 }
 
 func (s *Shell) renderTaskRow(n *outline.Node, depth int) {
@@ -27,6 +41,17 @@ func (s *Shell) renderTaskRow(n *outline.Node, depth int) {
 	base := m.state
 	disabled := func() bool { return m.reason.Get() != "" }
 	ui.Row().Style(Gap(6), style.PaddingLeft(12+depth*16), style.Align(style.Center)).Children(func() {
+		// 分组折叠箭头：有子项时显示，点击切换。
+		if n.Kind == outline.KindGroup && len(n.Children) > 0 {
+			label := "折叠 " + n.Title
+			if s.foldedNow(n) {
+				label = "展开 " + n.Title
+			}
+			ui.Button(label).OnClick(func() {
+				p := outline.Project(m.doc)
+				s.toggleFold(p, n)
+			})
+		}
 		if n.Kind == outline.KindTask {
 			checked := NewSignal(n.State == outline.CheckChecked)
 			ui.Checkbox(checked, "完成 "+n.Title).Disabled(disabled)
@@ -80,11 +105,19 @@ func (s *Shell) renderTaskRow(n *outline.Node, depth int) {
 			m.row = &rowDraft{id: n.ID, base: base, add: add, title: NewSignal(title), focus: true}
 			m.redraw()
 		}
-		ui.Button(n.Title).OnPointer(func(event ui.PointerEvent) {
-			if event.Kind == ui.PointerRelease && event.Button == 0 && event.Clicks == 2 {
-				startEdit(false)
-			}
-		})
+		if n.Kind == outline.KindGroup && len(n.Children) > 0 {
+			// 单击分组名折叠/展开，不进入编辑。
+			ui.Button("分组 " + n.Title).OnClick(func() {
+				p := outline.Project(m.doc)
+				s.toggleFold(p, n)
+			})
+		} else {
+			ui.Button(n.Title).OnPointer(func(event ui.PointerEvent) {
+				if event.Kind == ui.PointerRelease && event.Button == 0 && event.Clicks == 2 {
+					startEdit(false)
+				}
+			})
+		}
 		ui.Button("+").Label("新增子任务 " + n.Title).Disabled(disabled).OnClick(func() { startEdit(true) })
 	})
 }
