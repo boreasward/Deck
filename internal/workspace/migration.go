@@ -114,6 +114,9 @@ func (s *Session) ConfirmMigration() error {
 	if err != nil {
 		return fmt.Errorf("昨天：%w", err)
 	}
+	if issue := firstIssue(ydoc); issue != nil {
+		return fmt.Errorf("昨天：第 %d 行：%s，迁移整批停止", issue.Line, issue.Reason)
+	}
 	card, err := s.migrationPreview()
 	if err != nil {
 		return err
@@ -146,6 +149,9 @@ func (s *Session) ConfirmMigration() error {
 	if err != nil {
 		return fmt.Errorf("今天：%w", err)
 	}
+	if issue := firstIssue(tdoc); issue != nil {
+		return fmt.Errorf("今天：第 %d 行：%s，迁移整批停止", issue.Line, issue.Reason)
+	}
 	pair, err := outline.Split(ydoc, tdoc)
 	if err != nil {
 		return err
@@ -158,6 +164,14 @@ func (s *Session) ConfirmMigration() error {
 	s.epoch++
 	s.undo = nil
 	return nil
+}
+
+// firstIssue 返回文档首个歧义问题；没有则返回 nil。
+func firstIssue(doc *outline.Document) *outline.Issue {
+	if doc == nil || len(doc.Issues) == 0 {
+		return nil
+	}
+	return &doc.Issues[0]
 }
 
 // poisonTransfer 注入：让下一次迁移在第一步写入后中断（测试用）。

@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"strings"
 	"testing"
 )
 
@@ -74,6 +75,33 @@ func TestMigrationCard(t *testing.T) {
 		today2 := todayContent(t, s)
 		if countLine(today2, "- [ ] 未完") != 1 {
 			t.Errorf("重复追加 %q", today2)
+		}
+	})
+t.Run("歧义昨曰整批停止", func(t *testing.T) {
+		s, dir := setupSession(t)
+		// 归属不明的缩进续行：Parse 不报错但 Issues 非空，迁移必须整批停止。
+		writeYesterday(t, dir, "## Herdr Todos\n- [ ] 甲\n 一空格说明\n- [ ] 乙\n")
+		if _, err := s.OpenToday(); err != nil {
+			t.Fatal(err)
+		}
+		err := s.ConfirmMigration()
+		if err == nil {
+			t.Fatal("歧义昨曰迁移未停止")
+		}
+		if !strings.Contains(err.Error(), "第") {
+			t.Errorf("错误 %q 未指出行号", err)
+		}
+		// 两篇均不变。
+		yday := yesterdayOf(t, s)
+		if got := readFile(t, dir, "01-journal/daily/"+yday+".md"); !containsLine(got, "## Herdr Todos\n- [ ] 甲") {
+			t.Errorf("昨曰被改写 %q", got)
+		}
+		state, err := s.RefreshToday()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if state.Today.Exists && containsLine(string(state.Today.Raw), "甲") {
+			t.Errorf("今天被写入迁移项 %q", state.Today.Raw)
 		}
 	})
 	t.Run("未决禁编辑", func(t *testing.T) {
