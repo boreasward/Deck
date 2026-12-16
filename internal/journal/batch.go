@@ -176,10 +176,14 @@ func randomName() string {
 	return hex.EncodeToString(b[:])
 }
 
-func (r *Root) prepareBatch(a, b Snapshot, today, yesterday []byte, hook func(string) error) (m Manifest, err error) {
-	err = r.withVaultLock(func(dir *os.File) error {
-		m, err = r.prepareIn(dir, a, b, today, yesterday, hook)
-		return err
+// prepareBatch prepares a batch under the vault lock; Move uses prepareIn
+// when the lock is already held.
+func (r *Root) prepareBatch(a, b Snapshot, today, yesterday []byte, hook func(string) error) (Manifest, error) {
+	var m Manifest
+	err := r.withVaultLock(func(dir *os.File) error {
+		var inner error
+		m, inner = r.prepareIn(dir, a, b, today, yesterday, hook)
+		return inner
 	})
 	return m, err
 }

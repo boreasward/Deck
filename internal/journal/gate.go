@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -16,6 +17,8 @@ import (
 // Guard 是一次条件写入的全部前置条件：授权、库身份、目标日期与期望原文。
 // put 逐项核对，任何一项不符都拒绝写入。
 type Guard struct {
+	Now        func() time.Time
+	BatchID    string
 	Authorized bool    // Deck 已获该库的写入授权
 	VaultID    VaultID // 授权绑定的库身份
 	Rel        string  // 库内相对路径
@@ -65,6 +68,7 @@ func (r *Root) commit(g Guard, next []byte, _ bool) error {
 	if !strings.HasPrefix(filepath.ToSlash(g.Rel), dailyDir+"/") {
 		return fmt.Errorf("写入目标 %s 不在日记目录", g.Rel)
 	}
+	_ = r.now
 	if filepath.Base(g.Rel) != g.Day+".md" {
 		return fmt.Errorf("写入目标 %s 与日期 %s 不符", g.Rel, g.Day)
 	}
@@ -122,7 +126,7 @@ func (r *Root) put(g Guard, next []byte) error {
 		}
 	}
 
-	tmpName := ".deck-tmp-" + g.Day + "-tmp"
+	tmpName := ".deck-tmp-" + g.Day + "-" + randomName()
 	tf, err = openBounded(seg, tmpName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 	if err != nil {
 		return fmt.Errorf("建临时文件: %w", err)

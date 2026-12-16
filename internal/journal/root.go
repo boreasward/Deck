@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"golang.org/x/sys/unix"
 )
@@ -16,9 +17,11 @@ import (
 // never follows symlinks between vault segments, so a swapped directory or
 // a renamed vault invalidates every subsequent write.
 type Root struct {
-	dir     *os.File // vault directory handle
-	Path    string
-	VaultID VaultID
+	now          func() time.Time
+	transferHook func(string) error
+	dir          *os.File // vault directory handle
+	Path         string
+	VaultID      VaultID
 }
 
 // VaultID identifies a vault by canonical path, device and inode.
