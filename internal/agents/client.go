@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"time"
 )
 
 // Agent 是一个终端里的 Agent 展示行。
@@ -100,6 +101,8 @@ func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
 		return Snapshot{}, errHCPath
 	}
 	cmd := exec.CommandContext(ctx, c.HCPath, "ls", "--all", "--json")
+	// 超时只结束 hc 本身；它派生的子进程若仍占着输出管道，最多再等这一小段。
+	cmd.WaitDelay = 200 * time.Millisecond
 	out, err := cmd.Output()
 	if err != nil {
 		return Snapshot{}, fmt.Errorf("hc ls: %w", err)

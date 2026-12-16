@@ -3,5 +3,8 @@
   "slug": "deck",
   "identifier": "com.personal.deck",
   "version": "0.1.0",
-  "main": "."
+  "main": ".",
+  "bindings": "frontend/bindings/mygo.ts",
+  "frontendDist": "frontend/production",
+  "buildCommand": "npm --prefix frontend run build:desktop"
 }

@@ -1,0 +1,28 @@
+{
+  "name": "deck-frontend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "vitest run --environment jsdom --testTimeout=6000",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run typecheck && vite build --mode preview",
+    "build:desktop": "npm run typecheck && vite build --mode desktop",
+    "dev": "vite --mode preview --open /preview.html"
+  },
+  "dependencies": {
+    "mygo-runtime": "1.0.0-beta.13",
+    "react": "19.2.4",
+    "react-dom": "19.2.4"
+  },
+  "devDependencies": {
+    "@testing-library/react": "16.3.2",
+    "@testing-library/user-event": "14.6.1",
+    "@types/react": "19.2.14",
+    "@types/react-dom": "19.2.3",
+    "jsdom": "28.1.0",
+    "typescript": "5.9.3",
+    "vite": "7.3.1",
+    "vite-plugin-singlefile": "2.3.0",
+    "vitest": "4.0.18"
+  }
+}

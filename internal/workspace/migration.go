@@ -88,7 +88,13 @@ func (s *Session) IgnoreMigration() error {
 
 // ConfirmMigration 确认迁移：备份两篇、按序条件写今天再昨天、结案。
 // 重复确认在结案后报告没有待迁移项。
-func (s *Session) ConfirmMigration() error {
+func (s *Session) ConfirmMigration() error { return s.confirm(nil, nil) }
+
+// ConfirmPreview binds the user's confirmation to both journal snapshots.
+func (s *Session) ConfirmPreview(base TodayState, progress func(string, string)) error {
+	return s.confirm(&base, progress)
+}
+func (s *Session) confirm(base *TodayState, progress func(string, string)) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.root == nil {
@@ -106,6 +112,9 @@ func (s *Session) ConfirmMigration() error {
 	b, err := s.root.Read(yday)
 	if err != nil {
 		return err
+	}
+	if base != nil && (base.Scope != s.currentScope() || !a.Same(base.Today) || !b.Same(base.Yesterday)) {
+		return ErrConflict
 	}
 	if !b.Exists {
 		return errors.New("昨天没有日记，没有可迁移项")
@@ -156,8 +165,8 @@ func (s *Session) ConfirmMigration() error {
 	if err != nil {
 		return err
 	}
-	guard := journal.Guard{Authorized: true, VaultID: s.root.VaultID, Day: today}
-	if err := s.root.Move(a, b, pair, guard); err != nil {
+	guard := journal.Guard{Authorized: true, VaultID: s.root.VaultID, Day: today, Now: s.Now}
+	if err := s.root.MoveWithProgress(a, b, pair, guard, progress); err != nil {
 		return err
 	}
 	// 迁移成功后按新实况重建偏好与快照。

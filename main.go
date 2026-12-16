@@ -1,4 +1,4 @@
-// Deck：macOS 原生工作台窗口，提供 Today、设置与 Agents 三个入口。
+// Deck：macOS WebView 工作台窗口，提供 Today、设置与 Agents 三个入口。
 //
 //	go run .        开发运行
 //	go tool mygo build -skip-dmg    打包（跳过磁盘映像）
@@ -6,6 +6,9 @@ package main
 
 import (
 	"log"
+	"os"
+	"path/filepath"
+	"runtime"
 
 	"deck/internal/settings"
 	"deck/internal/view"
@@ -15,7 +18,38 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+var MigrationProgress = mygo.NewEvent[string]("migration-progress")
+
+func webWindow() mygo.WindowOptions {
+	return mygo.WindowOptions{Title: "Deck", Width: 1200, Height: 800, MinWidth: 960, MinHeight: 600, URL: "/", BackgroundColor: "light-dark(#fffefa, #1c1e23)"}
+}
+
 func main() {
+	// Plain go run uses the same production frontend as mygo build. Packaged
+	// apps only serve the immutable assets embedded by MyGo.
+	if mygo.IsDev() {
+		_, file, _, ok := runtime.Caller(0)
+		if ok && filepath.IsAbs(file) {
+			mygo.SetFrontend(os.DirFS(filepath.Join(filepath.Dir(file), "frontend", "production")))
+		}
+	}
+	service := newDeck(settings.DefaultDir())
+	defer service.close()
+	options := webWindow()
+	configureDesktop(service, &options)
+	service.report = func(text string) { _ = MigrationProgress.Broadcast(text) }
+	mygo.Bind(service)
+	mygo.App.WhenReady(func() {
+		win := mygo.NewWindow(options)
+		win.OnClosed(func() { service.cancel(); mygo.App.Quit() })
+	})
+	if err := mygo.App.Run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// nativeMain retains the historical shell and its original setup for reference.
+func nativeMain() {
 	// 设置存储：缺失或损坏时返回空配置，应用仍可启动。
 	cfgDir := settings.DefaultDir()
 	store, err := settings.Open(cfgDir)

@@ -2,7 +2,9 @@ package workspace
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"os"
 	"time"
 
 	"deck/internal/journal"
@@ -59,8 +61,7 @@ func (s *Session) readToday(initialize bool) (TodayState, error) {
 	}
 	readOnly := ""
 	for _, rec := range pending {
-		if rec.Manifest.Today == day || rec.Manifest.Yesterday == day ||
-			rec.Manifest.Today == yesterdayDate || rec.Manifest.Yesterday == yesterdayDate {
+		if rec.Manifest.Today == day || rec.Manifest.Yesterday == day {
 			readOnly = "有未决迁移批次 " + rec.Manifest.ID + "，相关日期禁止写入"
 		}
 	}
@@ -104,15 +105,16 @@ func (s *Session) readToday(initialize bool) (TodayState, error) {
 	if initialize && today.Exists && readOnly == "" && s.Authorized {
 		doc, err := outline.Parse(today.Raw)
 		if err == nil && !doc.HasSection {
-			next := appendMissingSection(today.Raw)
-			g := s.guard(today)
-			g.Authorized = true
-			g.Expected = today.Raw
-			if err := s.root.Commit(g, next); err == nil {
-				today, err = s.root.Read(day)
-				if err != nil {
-					return TodayState{}, err
+			next := appendMissingSection(today.Raw, doc.EOL)
+			if err := s.root.Commit(s.guard(today), next); err != nil {
+				if errors.Is(err, os.ErrPermission) {
+					return TodayState{}, fmt.Errorf("无法补全任务小节，请检查日记及其目录的写入权限：%w", os.ErrPermission)
 				}
+				return TodayState{}, fmt.Errorf("无法补全任务小节：%w", err)
+			}
+			today, err = s.root.Read(day)
+			if err != nil {
+				return TodayState{}, err
 			}
 		}
 	}
@@ -151,21 +153,21 @@ func initDaily(config journal.DailyConfig, day string) ([]byte, error) {
 		return nil, fmt.Errorf("模板解析失败: %w", err)
 	}
 	if !doc.HasSection {
-		if !endsWithNewline(body) {
-			body = append(body, '\n')
-		}
-		body = append(body, []byte("\n"+sectionHeading+"\n")...)
+		body = appendMissingSection(body, doc.EOL)
 	}
 	return body, nil
 }
 
 // appendMissingSection 在已有日记文末补分隔空行和任务小节标题，沿用原换行。
-func appendMissingSection(raw []byte) []byte {
-	next := append([]byte(nil), raw...)
-	if !endsWithNewline(next) {
-		next = append(next, '\n')
+func appendMissingSection(raw []byte, eol string) []byte {
+	next := bytes.Clone(raw)
+	if len(next) > 0 && !endsWithNewline(next) {
+		next = append(next, eol...)
 	}
-	next = append(next, []byte("\n"+sectionHeading+"\n")...)
+	if len(next) > 0 && !bytes.HasSuffix(next, []byte(eol+eol)) {
+		next = append(next, eol...)
+	}
+	next = append(next, sectionHeading+eol...)
 	return next
 }
 

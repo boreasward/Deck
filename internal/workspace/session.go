@@ -60,6 +60,7 @@ func (s *Session) Switch(path string) error {
 		s.root.Close()
 	}
 	s.root = root
+	s.prefs = nil
 	s.Authorized = false // 换库须重新授权
 	s.epoch++
 	s.undo = nil
