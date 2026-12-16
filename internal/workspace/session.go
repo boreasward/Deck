@@ -19,6 +19,9 @@ type Op struct {
 
 // Session 串行处理 Today 的命令，绑定当前库并保存授权状态。
 type Session struct {
+	clock      func() time.Time
+	epoch      int
+	day        string
 	root       *journal.Root
 	Authorized bool
 }
@@ -26,8 +29,16 @@ type Session struct {
 // NewSession 建立空会话。
 func NewSession() *Session { return &Session{} }
 
+// Now 返回当前本地时间；clock 供测试注入。
+func (s *Session) Now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
+}
+
 // Today 返回本地日期 YYYY-MM-DD。
-func (s *Session) Today() string { return time.Now().Format("2006-01-02") }
+func (s *Session) Today() string { return s.Now().Format("2006-01-02") }
 
 // Switch 只读校验候选库后切换；失败保留原状态。
 func (s *Session) Switch(path string) error {

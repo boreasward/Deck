@@ -20,7 +20,7 @@ func fixtureVaults(t *testing.T, count int) []string {
 			}
 		}
 		fixtureWrite(t, dir, ".obsidian/daily-notes.json", `{"folder":"01-journal/daily","template":"templates/daily"}`)
-		fixtureWrite(t, dir, "templates/daily.md", "模板\n")
+		fixtureWrite(t, dir, "templates/daily.md", "\n## Herdr Todos\n")
 		out = append(out, dir)
 	}
 	return out
