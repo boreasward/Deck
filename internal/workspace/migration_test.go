@@ -77,7 +77,7 @@ func TestMigrationCard(t *testing.T) {
 			t.Errorf("重复追加 %q", today2)
 		}
 	})
-t.Run("歧义昨曰整批停止", func(t *testing.T) {
+	t.Run("歧义昨曰整批停止", func(t *testing.T) {
 		s, dir := setupSession(t)
 		// 归属不明的缩进续行：Parse 不报错但 Issues 非空，迁移必须整批停止。
 		writeYesterday(t, dir, "## Herdr Todos\n- [ ] 甲\n 一空格说明\n- [ ] 乙\n")
