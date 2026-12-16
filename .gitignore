@@ -1,0 +1,8 @@
+# 构建产物
+dist/
+build/
+.mygo/
+
+# Go
+*.test
+*.out
