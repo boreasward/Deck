@@ -1,0 +1,168 @@
+package view
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"deck/internal/outline"
+	"deck/internal/workspace"
+	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+)
+
+type todayModel struct {
+	input, message, reason *ui.Signal[string]
+	group                  *ui.Signal[bool]
+	generation             *ui.Signal[int]
+	state                  workspace.TodayState
+	doc                    *outline.Document
+	draft                  *workspace.TodayState
+	row                    *rowDraft
+	inputElement           ui.Element
+}
+
+func (s *Shell) AttachSession(session *workspace.Session) {
+	s.session = session
+	s.today = &todayModel{input: NewSignal(""), message: NewSignal(""), reason: NewSignal(""), group: NewSignal(false), generation: NewSignal(0)}
+}
+
+func (s *Shell) loadToday(initialize bool) {
+	m := s.today
+	if m == nil || s.closed.Load() {
+		return
+	}
+	var state workspace.TodayState
+	var err error
+	if initialize {
+		state, err = s.session.OpenToday()
+	} else {
+		state, err = s.session.RefreshToday()
+	}
+	if err != nil {
+		if m.state.Scope != (workspace.Scope{}) {
+			m.state = workspace.TodayState{}
+			m.doc = nil
+			m.reset()
+			m.redraw()
+		}
+		m.reason.Set(err.Error())
+		return
+	}
+	if m.state.Scope != state.Scope {
+		m.reset()
+		m.message.Set("")
+	}
+	changed := m.doc == nil || m.state.Scope != state.Scope || !m.state.Today.Same(state.Today) || !m.state.Yesterday.Same(state.Yesterday) || m.state.ReadOnly != state.ReadOnly
+	m.state = state
+	if !changed {
+		return
+	}
+	m.doc, err = outline.Parse(state.Today.Raw)
+	reason := state.ReadOnly
+	if err != nil {
+		reason = err.Error()
+	} else if len(m.doc.Issues) != 0 {
+		issue := m.doc.Issues[0]
+		reason = fmt.Sprintf("第 %d 行，%s", issue.Line, issue.Reason)
+	} else if reason == "" && !m.doc.HasSection {
+		reason = "今天的日记缺少任务小节"
+	}
+	m.reason.Set(reason)
+	m.redraw()
+}
+
+func (m *todayModel) reset() {
+	m.input.Set("")
+	m.group.Set(false)
+	m.draft = nil
+	m.row = nil
+}
+func (m *todayModel) redraw() { m.generation.Update(func(v int) int { return v + 1 }) }
+
+func (s *Shell) submitToday(op outline.Op, base workspace.TodayState) bool {
+	op.Version = base.Today.Digest
+	err := s.session.Apply(op, base)
+	s.loadToday(false)
+	if err != nil {
+		s.today.message.Set(err.Error())
+		return false
+	}
+	s.today.message.Set("")
+	return true
+}
+
+func (s *Shell) todayPanel() {
+	m := s.today
+	if m == nil {
+		ui.Text("请选择笔记库")
+		return
+	}
+	s.loadToday(true)
+	ctx := ui.Current()
+	var stop func()
+	var tick func()
+	tick = func() {
+		s.loadToday(m.state.Scope.Day != s.session.Today())
+		stop = ctx.After(time.Second, tick)
+	}
+	stop = ctx.After(time.Second, tick)
+	ui.OnCleanup(func() { stop() })
+	ui.Column().Style(style.Grow(1), style.MinHeight(0), Pad(16), Gap(8)).Children(func() {
+		ui.Text(func() string { m.generation.Get(); return m.state.Scope.Day })
+		ui.Row().Style(Gap(8)).Children(func() {
+			input := ui.TextInput(m.input).Placeholder("新增任务或分组").ReadOnly(func() bool { return m.reason.Get() != "" })
+			m.inputElement = input.Label("新增条目").Style(style.Grow(1))
+			input.OnTextKey(func(k ui.TextKey) bool {
+				if k.Key != ui.KeyEscape {
+					return false
+				}
+				m.input.Set("")
+				m.draft = nil
+				return true
+			}).OnSubmit(func() {
+				title := strings.TrimSpace(m.input.Get())
+				if title == "" || m.reason.Get() != "" {
+					return
+				}
+				base := m.state
+				if m.draft != nil {
+					base = *m.draft
+				}
+				kind := outline.KindTask
+				if m.group.Get() {
+					kind = outline.KindGroup
+				}
+				if s.submitToday(outline.Op{Type: outline.OpAdd, Kind: kind, Title: title}, base) {
+					m.input.Set("")
+					m.draft = nil
+					m.group.Set(false)
+				}
+			})
+			ui.Checkbox(m.group, "分组")
+		})
+		ui.Watch(func() string { return m.input.Get() }, func(value, prev string) {
+			if value == "" {
+				m.draft = nil
+				return
+			}
+			if m.draft == nil && prev == "" {
+				base := m.state
+				m.draft = &base
+			}
+		})
+		ui.Text(m.reason)
+		ui.Text(m.message)
+		ui.ScrollView().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
+			ui.Dynamic(func() {
+				m.generation.Get()
+				if m.doc == nil {
+					return
+				}
+				for _, n := range m.doc.Roots {
+					s.renderTodayTree(n, 0)
+				}
+			})
+		})
+	})
+}

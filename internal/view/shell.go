@@ -7,10 +7,11 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 
 	"deck/internal/settings"
+	"deck/internal/workspace"
 )
 
 // Signal 直接使用 ui.Signal。
@@ -20,9 +21,9 @@ type Signal[T comparable] = ui.Signal[T]
 func NewSignal[T comparable](v T) *Signal[T] { return ui.NewSignal(v) }
 
 // Pad 与 Gap 返回常用的内边距与间距属性。
-func Pad(v int) style.Attr  { return style.Padding(v) }
-func Gap(v int) style.Attr  { return style.Gap(v) }
-func Fill() style.Attr      { return style.Grow(1) }
+func Pad(v int) style.Attr { return style.Padding(v) }
+func Gap(v int) style.Attr { return style.Gap(v) }
+func Fill() style.Attr     { return style.Grow(1) }
 
 // Page 标识外壳的三个入口。
 type Page int
@@ -61,6 +62,9 @@ type Shell struct {
 	store *settings.Store
 	// runtimes 管理设置页的运行时展示状态。
 	runtimes *runtimesEditor
+	// session 与 today 接入 Today 页。
+	session *workspace.Session
+	today   *todayModel
 	// probeDone 非空时，每次探针完成投递 ID（测试用）。
 	probeDone chan string
 	// postMu 保护 pendingPosts。
@@ -80,13 +84,13 @@ type Shell struct {
 func NewShell(cfg settings.Config) *Shell {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Shell{
-		Page:        NewSignal(PageToday),
-		defaultText: NewSignal("未设置"),
+		Page:         NewSignal(PageToday),
+		defaultText:  NewSignal("未设置"),
 		sqliteStatus: NewSignal("数据库：未设置"),
-		cfg:         cfg,
-		ctx:         ctx,
-		cancel:      cancel,
-		runtimes: &runtimesEditor{views: map[string]*runtimeView{}},
+		cfg:          cfg,
+		ctx:          ctx,
+		cancel:       cancel,
+		runtimes:     &runtimesEditor{views: map[string]*runtimeView{}},
 	}
 }
 
@@ -110,6 +114,9 @@ func (s *Shell) Close() {
 	if s.closed.CompareAndSwap(false, true) {
 		s.cancelCalls.Add(1)
 		s.cancel()
+		if s.session != nil {
+			s.session.Close()
+		}
 	}
 }
 
@@ -134,13 +141,6 @@ func (s *Shell) Body() {
 
 	// 内容区按当前页切换。
 	ui.TabPanels(tab, s.todayPanel, s.settingsPanel, s.agentsPanel)
-}
-
-// todayPanel 渲染 Today 页占位；T16 起接通真实内容。
-func (s *Shell) todayPanel() {
-	ui.Column().Style(Pad(16), Gap(8)).Children(func() {
-		ui.Text("Today")
-	})
 }
 
 // settingsPanel 渲染设置页：默认项、数据库状态与运行时列表；T10 起逐步接通。
