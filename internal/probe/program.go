@@ -15,13 +15,13 @@ import (
 
 // 检查失败分类。
 var (
-	ErrMissing        = errors.New("文件不存在")
-	ErrNotExecutable  = errors.New("不可执行")
-	ErrExitFailed     = errors.New("版本查询失败")
-	ErrEmptyResult    = errors.New("无版本输出")
-	ErrTimeout        = errors.New("检查超时")
-	ErrProbeNotAbs    = errors.New("路径必须是绝对路径")
-	ErrLimitExceeded  = errors.New("输出过长")
+	ErrMissing       = errors.New("文件不存在")
+	ErrNotExecutable = errors.New("不可执行")
+	ErrExitFailed    = errors.New("版本查询失败")
+	ErrEmptyResult   = errors.New("无版本输出")
+	ErrTimeout       = errors.New("检查超时")
+	ErrProbeNotAbs   = errors.New("路径必须是绝对路径")
+	ErrLimitExceeded = errors.New("输出过长")
 )
 
 // checkTimeout 是一次版本检查的总时限。

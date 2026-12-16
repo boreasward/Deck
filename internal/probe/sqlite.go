@@ -1,8 +1,8 @@
 package probe
 
 import (
-	crand "crypto/rand"
 	"context"
+	crand "crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"

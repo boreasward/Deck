@@ -176,7 +176,7 @@ func validate(c *Config) error {
 		for _, r := range c.Runtimes {
 			if r.ID == c.Default {
 				found = true
-			enabled = r.Enabled
+				enabled = r.Enabled
 				break
 			}
 		}

@@ -163,10 +163,10 @@ func TestParseJournal(t *testing.T) {
 			t.Fatalf("Parse: %v", err)
 		}
 		type row struct {
-			kind    Kind
-			marker  string
-			state   CheckState
-			indent  string
+			kind   Kind
+			marker string
+			state  CheckState
+			indent string
 		}
 		got := []row{}
 		for _, root := range doc.Roots {
