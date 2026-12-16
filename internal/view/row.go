@@ -41,6 +41,9 @@ func (s *Shell) renderTaskRow(n *outline.Node, depth int) {
 	base := m.state
 	disabled := func() bool { return m.reason.Get() != "" }
 	selected := s.rowSelected(n.ID)
+	// 行内进度 m/n：全部后代任务中已完成数（含已移入已完成区的后代，
+	// 分组不计；AC-9 的进度口径），有后代任务时显示在标题旁。
+	prog := outline.Project(m.doc).Progress[n.ID]
 	ui.Row().Style(Gap(6), style.PaddingLeft(12+depth*16), style.Align(style.Center)).Children(func() {
 		// 捕获本行点击携带的修饰键，供选择框分流（AC-11）。
 		trackMods := func(event ui.PointerEvent) {
@@ -149,6 +152,9 @@ func (s *Shell) renderTaskRow(n *outline.Node, depth int) {
 					startEdit(false)
 				}
 			})
+		}
+		if prog.Total > 0 {
+			ui.Text(itoa(prog.Done) + "/" + itoa(prog.Total))
 		}
 		ui.Button("+").Label("新增子任务 " + n.Title).Disabled(disabled).OnClick(func() { startEdit(true) })
 	})

@@ -88,7 +88,7 @@ func TestTodayActionBars(t *testing.T) {
 	if !sh.DeleteConfirmPending() {
 		t.Fatal("首次点击未进入确认状态")
 	}
-	if !tt.HasText("再次点击确认删除") {
+	if !tt.HasText("确认删除 1 棵子树") {
 		t.Errorf("缺确认提示 %q", tt.Texts())
 	}
 	if err := tt.Click("删除所选"); err != nil {

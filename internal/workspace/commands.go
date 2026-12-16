@@ -16,6 +16,7 @@ type undoRecord struct {
 	before   []byte
 	after    journal.Snapshot
 	deadline time.Time
+	trees    int // 本次删除移除的独立子树数（撤销横幅显示用）
 }
 
 func (s *Session) currentScope() Scope {
@@ -137,6 +138,7 @@ func (s *Session) Delete(ids []int, clear bool, base TodayState) error {
 	if len(ids) == 0 {
 		return nil
 	}
+	trees := len(outline.Targets(doc, ids, false))
 	next, err := outline.Delete(doc, ids)
 	if err != nil {
 		return err
@@ -148,7 +150,7 @@ func (s *Session) Delete(ids []int, clear bool, base TodayState) error {
 	if err != nil || string(after.Raw) != string(next) {
 		return ErrConflict
 	}
-	s.undo = &undoRecord{base.Scope, base.Today.Raw, after, s.Now().Add(10 * time.Second)}
+	s.undo = &undoRecord{base.Scope, base.Today.Raw, after, s.Now().Add(10 * time.Second), trees}
 	return nil
 }
 
@@ -180,4 +182,14 @@ func (s *Session) UndoDeadline(base TodayState) time.Time {
 		return s.undo.deadline
 	}
 	return time.Time{}
+}
+
+// UndoTrees 返回当前可撤销删除移除的独立子树数；无可撤销删除时为 0。
+func (s *Session) UndoTrees(base TodayState) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.undo != nil && s.undo.scope == base.Scope && base.Today.Same(s.undo.after) && s.Now().Before(s.undo.deadline) {
+		return s.undo.trees
+	}
+	return 0
 }

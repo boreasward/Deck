@@ -147,6 +147,14 @@ func (s *Shell) UndoDeadline(base workspace.TodayState) time.Time {
 	return s.session.UndoDeadline(base)
 }
 
+// UndoTrees 返回当前可撤销删除移除的独立子树数（横幅显示用）。
+func (s *Shell) UndoTrees(base workspace.TodayState) int {
+	if s.session == nil {
+		return 0
+	}
+	return s.session.UndoTrees(base)
+}
+
 // refreshToday 显式重载 Today 快照（测试与外部保存通知使用）。
 func (s *Shell) refreshToday() { s.loadToday(false) }
 
@@ -230,6 +238,14 @@ func (s *Shell) todayPanel() {
 		ui.Text(m.message)
 		// 迁移卡片与未决批次横幅。
 		migrationUI(s)
+		// 今日待办计数（交互稿「今日任务 N」）。
+		ui.Dynamic(func() {
+			m.generation.Get()
+			if m.doc == nil {
+				return
+			}
+			ui.Text("今日任务 " + itoa(countPendingTasks(m.doc)))
+		})
 		// 批量条：有选中时显示选中数与批量动作。
 		ui.Dynamic(func() {
 			m.generation.Get()
@@ -237,7 +253,7 @@ func (s *Shell) todayPanel() {
 				ui.Row().Style(Gap(8)).Children(func() {
 					ui.Text(func() string {
 						if s.DeleteConfirmPending() {
-							return "再次点击确认删除"
+							return "确认删除 " + itoa(s.DeleteConfirmTrees()) + " 棵子树"
 						}
 						return "已选 " + itoa(n) + " 项"
 					})
@@ -260,12 +276,12 @@ func (s *Shell) todayPanel() {
 				})
 			}
 		})
-		// 撤销横幅：10 秒内有可撤销删除时显示。
+		// 撤销横幅：10 秒内有可撤销删除时显示（含移除的子树数）。
 		ui.Dynamic(func() {
 			m.generation.Get()
 			if !s.UndoDeadline(m.state).IsZero() {
 				ui.Row().Style(Gap(8)).Children(func() {
-					ui.Text("已删除，10 秒内可撤销")
+					ui.Text("已删除 " + itoa(s.UndoTrees(m.state)) + " 棵子树 · 10 秒内可撤销")
 					ui.Button("撤销删除").OnClick(func() {
 						if err := s.UndoToday(); err != nil {
 							m.message.Set(err.Error())
@@ -286,12 +302,22 @@ func (s *Shell) todayPanel() {
 					return
 				}
 				proj := outline.Project(m.doc)
+				shown := false
 				for _, n := range m.doc.Roots {
 					count := proj.Progress[n.ID]
 					if n.State == outline.CheckChecked && (count.Total == 0 || count.Done == count.Total) {
 						continue // 已完成根移入已完成区
 					}
+					shown = true
 					s.renderTodayTree(n, 0)
+				}
+				// 空状态：全部完成或尚无任务（交互稿空态文案）。
+				if !shown {
+					if len(completedRootIDs(m.doc)) > 0 {
+						ui.Text("今天的任务已全部完成。")
+					} else {
+						ui.Text("今天还没有任务，在上方输入标题，按回车添加第一项。")
+					}
 				}
 				completedPage(s)
 				// 清除入口：有已完成条目时显示。
@@ -306,6 +332,25 @@ func (s *Shell) todayPanel() {
 			})
 		})
 	})
+}
+
+// countPendingTasks 统计文档中未完成的任务数（含已完成区外与混合树内的
+// 后代，分组不计；与交互稿「今日任务 N」口径一致）。
+func countPendingTasks(doc *outline.Document) int {
+	pending := 0
+	var visit func(*outline.Node)
+	visit = func(n *outline.Node) {
+		if n.Kind == outline.KindTask && n.State != outline.CheckChecked {
+			pending++
+		}
+		for _, c := range n.Children {
+			visit(c)
+		}
+	}
+	for _, r := range doc.Roots {
+		visit(r)
+	}
+	return pending
 }
 
 // itoa 是小整数转字符串（避免 fmt 依赖）。

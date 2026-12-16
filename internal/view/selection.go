@@ -129,11 +129,14 @@ func (s *Shell) pruneSelection() {
 	}
 }
 
-// ClearSelection 取消后清零。
+// ClearSelection 取消后清零，并复位待确认的批量删除（否则 3 秒内
+// 重新选择后点「删除所选」会误删上一批）。
 func (s *Shell) ClearSelection() {
 	s.initSelection()
 	s.today.selection.selected = map[int]bool{}
 	s.today.selection.anchor = 0
+	s.today.selection.batch = nil
+	s.today.selection.deadline = 0
 }
 
 // CompleteSelected 批量完成：选中的任务及后代全部完成，操作后清空选择。
@@ -190,6 +193,17 @@ func (s *Shell) DeleteSelected() error {
 func (s *Shell) DeleteConfirmPending() bool {
 	s.initSelection()
 	return s.today.selection.deadline != 0
+}
+
+// DeleteConfirmTrees 返回等待确认的删除涉及多少棵独立子树（父子同选
+// 只算一棵）；不在确认状态时为 0（删除确认横幅显示用）。
+func (s *Shell) DeleteConfirmTrees() int {
+	s.initSelection()
+	sel := s.today.selection
+	if sel.deadline == 0 || s.today.doc == nil || len(sel.batch) == 0 {
+		return 0
+	}
+	return len(outline.Targets(s.today.doc, sel.batch, false))
 }
 
 // ClearCompletedVisible 报告清除入口是否可见。
