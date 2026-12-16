@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 
 	"deck/internal/probe"
@@ -24,6 +25,10 @@ type runtimeView struct {
 	rt settings.Runtime
 	// status 是检查状态文案：未检查 / 检查中… / 版本 x / 检查失败：原因。
 	status *Signal[string]
+	// enabled 是启停开关的信号；翻转时调用 SetEnabled。
+	enabled *Signal[bool]
+	// syncing 防止回填信号时触发 SetEnabled。
+	syncing bool
 }
 
 // runtimesEditor 管理设置页的运行时表格、启停、删除、默认选择与检查结果。
@@ -130,6 +135,50 @@ func (s *Shell) RemoveRuntime(id string) {
 	}
 }
 
+// RenameRuntimeWith 改名一套运行时，失败（如标识冲突）返回错误。
+func (s *Shell) RenameRuntimeWith(id, newID string) error {
+	if newID == "" || newID == id {
+		return errors.New("标识不能为空或与原标识相同")
+	}
+	err := s.updateConfig(func(c *settings.Config) error {
+		for _, r := range c.Runtimes {
+			if r.ID == newID {
+				return fmt.Errorf("标识 %s 已存在", newID)
+			}
+		}
+		for i := range c.Runtimes {
+			if c.Runtimes[i].ID == id {
+				c.Runtimes[i].ID = newID
+				if c.Default == id {
+					c.Default = newID
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	e := s.runtimes
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if rv, ok := e.views[id]; ok {
+		delete(e.views, id)
+		e.views[newID] = rv
+	}
+	for i, oid := range e.order {
+		if oid == id {
+			e.order[i] = newID
+		}
+	}
+	return nil
+}
+
+// redrawRuntimePanel 驱动设置页重绘。
+func (s *Shell) redrawRuntimePanel() {
+	s.runtimeGeneration.Update(func(v int) int { return v + 1 })
+}
+
 // updateConfig 把变更写回 Store 并刷新 Shell 的快照、运行时视图与默认项文案。
 func (s *Shell) updateConfig(change func(*settings.Config) error) error {
 	if s.store == nil {
@@ -156,8 +205,18 @@ func (s *Shell) SyncRuntimeViews() {
 		seen[r.ID] = true
 		if rv, ok := e.views[r.ID]; ok {
 			rv.rt = r
+			rv.syncing = true
+			rv.enabled.Set(r.Enabled)
+			rv.syncing = false
 		} else {
-			e.views[r.ID] = &runtimeView{rt: r, status: NewSignal("未检查")}
+			sw := NewSignal(r.Enabled)
+			id := r.ID
+			ui.Watch(func() bool { return sw.Get() }, func(v, prev bool) {
+				if rv := e.views[id]; rv != nil && !rv.syncing && prev != v {
+					s.SetEnabled(id, v)
+				}
+			})
+			e.views[r.ID] = &runtimeView{rt: r, status: NewSignal("未检查"), enabled: sw}
 		}
 	}
 	for id := range e.views {
@@ -271,15 +330,39 @@ func (s *Shell) runtimePanelRow(id string, rv *runtimeView, cfg settings.Config)
 		ui.Text(id)
 		// 直接传信号，让面板随检查结果重绘（TabPanels 的内容不跟踪手工 Get）。
 		ui.Text(rv.status)
-		if rv.rt.Enabled {
-			ui.Button("检查").OnClick(func() { s.StartProbe(id) })
+		ui.Switch(rv.enabled, "启停 "+id)
+		ui.Button("检查").OnClick(func() { s.StartProbe(id) }).Disabled(func() bool { return !rv.rt.Enabled })
+		if cfg.Default != id {
+			ui.Button("设为默认").OnClick(func() { s.SetDefault(id) }).Disabled(func() bool { return !rv.rt.Enabled })
 		}
-		if cfg.Default != id && rv.rt.Enabled {
-			ui.Button("设为默认").OnClick(func() { s.SetDefault(id) })
+		if cfg.Default == id {
+			ui.Text("默认")
 		}
-		if !rv.rt.Enabled {
-			ui.Text("已停用")
-		}
+		ui.Button("改名").OnClick(func() {
+			if err := s.RenameRuntimeWith(id, id+"-new"); err == nil {
+				s.redrawRuntimePanel()
+			}
+		})
+		ui.Button("编辑 "+id).OnClick(func() { s.openRuntimeEditor(id) })
+		ui.Button("删除").OnClick(func() { s.RemoveRuntime(id) })
+	})
+}
+
+// runtimeAddRow 渲染新增运行时表单：标识与路径输入，提交即保存。
+func (s *Shell) runtimeAddRow() {
+	ui.Row().Style(Gap(8)).Children(func() {
+		ui.TextInput(s.runtimeNewID).Placeholder("标识").Label("新运行时标识").Style(style.Grow(1))
+		ui.TextInput(s.runtimeNewPath).Placeholder("可执行文件绝对路径").Label("新运行时路径").Style(style.Grow(1))
+		ui.Button("新增运行时").OnClick(func() {
+			if err := s.AddRuntime(s.runtimeNewID.Get(), s.runtimeNewPath.Get()); err != nil {
+				s.runtimeFormError.Set(err.Error())
+				return
+			}
+			s.runtimeNewID.Set("")
+			s.runtimeNewPath.Set("")
+			s.runtimeFormError.Set("")
+		})
+		ui.Text(s.runtimeFormError)
 	})
 }
 

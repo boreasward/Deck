@@ -56,6 +56,21 @@ type Shell struct {
 	defaultText *Signal[string]
 	// sqliteStatus 是设置页的数据库状态文案。
 	sqliteStatus *Signal[string]
+	// hcInput / hcStatus 是设置页的 hc 路径输入与连接状态。
+	hcInput, hcStatus *Signal[string]
+	// 输入元素句柄，面板重建时重新赋值。
+	hcInputEl, vaultInputEl, sqliteInputEl ui.Element
+	// 新增运行时表单信号与编辑表单。
+	runtimeNewID, runtimeNewPath, runtimeFormError *Signal[string]
+	runtimeEditForm *runtimeForm
+	// runtimeGeneration 驱动设置页重绘。
+	runtimeGeneration *Signal[int]
+	// vaultInput / vaultStatus 是设置页的笔记库输入与校验状态。
+	vaultInput, vaultStatus *Signal[string]
+	// sqliteInput 是设置页的 SQLite 路径输入。
+	sqliteInput *Signal[string]
+	// authorized 是设置页的 Deck 写入授权开关。
+	authorized *Signal[bool]
 	// cfg 是最近一次注入的设置快照。
 	cfg settings.Config
 	// store 是设置存储；AttachStore 接入后，界面修改回写磁盘。
@@ -87,6 +102,13 @@ func NewShell(cfg settings.Config) *Shell {
 		Page:         NewSignal(PageToday),
 		defaultText:  NewSignal("未设置"),
 		sqliteStatus: NewSignal("数据库：未设置"),
+		hcInput:      NewSignal(cfg.HCPath),
+		hcStatus:     NewSignal("未测试"),
+		vaultInput:   NewSignal(cfg.Vault),
+		vaultStatus:  NewSignal("未校验"),
+		sqliteInput:  NewSignal(cfg.SQLite),
+		authorized:   NewSignal(false),
+		runtimeGeneration: NewSignal(0),
 		cfg:          cfg,
 		ctx:          ctx,
 		cancel:       cancel,
@@ -143,11 +165,42 @@ func (s *Shell) Body() {
 	ui.TabPanels(tab, s.todayPanel, s.settingsPanel, s.agentsPanel)
 }
 
-// settingsPanel 渲染设置页：默认项、数据库状态与运行时列表；T10 起逐步接通。
+// settingsPanel 渲染设置页：三条路径、授权开关、默认项与运行时列表。
 func (s *Shell) settingsPanel() {
 	ui.Column().Style(Pad(16), Gap(8)).Children(func() {
 		ui.Text("设置")
 		ui.Text(s.defaultText)
+		// hc 路径。
+		ui.Row().Style(Gap(8)).Children(func() {
+			s.hcInputEl = ui.TextInput(s.hcInput).Placeholder("/path/to/hc").Label("hc 路径").Style(style.Grow(1))
+			ui.Button("测试连接").OnClick(func() { s.CheckAndSaveHC(s.hcInput.Get()) })
+		})
+		ui.Text(s.hcStatus)
+		// 笔记库与授权。
+		ui.Row().Style(Gap(8)).Children(func() {
+			ui.TextInput(s.vaultInput).Placeholder("/path/to/vault").Label("笔记库").Style(style.Grow(1))
+			ui.Button("应用笔记库").OnClick(func() { s.ApplyVault(s.vaultInput.Get()) })
+		})
+		ui.Text(s.vaultStatus)
+		ui.Row().Style(Gap(8)).Children(func() {
+			ui.Switch(s.authorized, "授权开关")
+			ui.Button("授权 Deck 写入").OnClick(func() { s.SetAuthorized(true) })
+			ui.Button("撤销授权").OnClick(func() { s.SetAuthorized(false) })
+		})
+		// SQLite 路径。
+		ui.Row().Style(Gap(8)).Children(func() {
+			s.sqliteInputEl = ui.TextInput(s.sqliteInput).Placeholder("/path/to/deck.db").Label("SQLite 路径").Style(style.Grow(1))
+			ui.Button("检查并保存").OnClick(func() {
+				if err := s.CheckAndSaveSQLite(s.sqliteInput.Get(), false); err != nil {
+					s.sqliteStatus.Set("检查失败：" + err.Error())
+				}
+			})
+			ui.Button("新建数据库").OnClick(func() {
+				if err := s.CheckAndSaveSQLite(s.sqliteInput.Get(), true); err != nil {
+					s.sqliteStatus.Set("检查失败：" + err.Error())
+				}
+			})
+		})
 		ui.Text(s.sqliteStatus)
 		e := s.runtimes
 		e.mu.Lock()
@@ -158,9 +211,34 @@ func (s *Shell) settingsPanel() {
 		}
 		e.mu.Unlock()
 		cfg := s.Config()
-		for _, id := range order {
-			s.runtimePanelRow(id, views[id], cfg)
-		}
+			for _, id := range order {
+				s.runtimePanelRow(id, views[id], cfg)
+			}
+			ui.Dynamic(func() {
+				s.runtimeGeneration.Get()
+				s.initRuntimeForms()
+				s.runtimeAddRow()
+				if f := s.runtimeEditForm; f != nil && f.open.Get() {
+					s.runtimeEditorPanel(f)
+				}
+			})
+		})
+}
+
+// runtimeEditorPanel 渲染编辑表单：标识、路径、模型列表、默认模型与启动参数。
+func (s *Shell) runtimeEditorPanel(f *runtimeForm) {
+	ui.Column().Style(Pad(8), Gap(6)).Children(func() {
+		ui.Text("编辑运行时 " + f.editing)
+		ui.TextInput(f.id).Label("标识")
+		ui.TextInput(f.path).Label("可执行文件路径")
+		ui.TextInput(f.models).Label("模型列表（每行一个）")
+		ui.TextInput(f.defaultModel).Label("默认模型")
+		ui.TextInput(f.args).Label("启动参数（空格分隔）")
+		ui.Row().Style(Gap(8)).Children(func() {
+			ui.Button("保存运行时").OnClick(func() { s.SaveRuntimeEditor() })
+			ui.Button("取消编辑").OnClick(func() { s.CloseRuntimeEditor() })
+		})
+		ui.Text(s.runtimeFormError)
 	})
 }
 

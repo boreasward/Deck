@@ -31,6 +31,12 @@ type todayModel struct {
 func (s *Shell) AttachSession(session *workspace.Session) {
 	s.session = session
 	s.today = &todayModel{input: NewSignal(""), message: NewSignal(""), reason: NewSignal(""), group: NewSignal(false), generation: NewSignal(0), completedExpanded: NewSignal(false)}
+	if path := s.cfg.Vault; path != "" {
+		s.vaultInput.Set(path)
+		if err := session.Switch(path); err == nil {
+			s.vaultStatus.Set("校验通过：" + path)
+		}
+	}
 }
 
 func (s *Shell) loadToday(initialize bool) {

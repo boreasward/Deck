@@ -223,6 +223,15 @@ func LoadOrDefault() Config {
 	return s.Get()
 }
 
+// DefaultDir 返回用户配置目录下的 Deck 目录；无法定位时返回空串。
+func DefaultDir() string {
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "Deck")
+}
+
 // Save 把配置写回用户配置目录。
 func Save(c Config) error {
 	dir, err := os.UserConfigDir()
