@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -87,3 +88,10 @@ func TestSubmitEdits(t *testing.T) {
 		t.Fatal("无授权删除")
 	}
 }
+
+// type aliases for tests
+func osWriteFile(path, data string) error    { return os.WriteFile(path, []byte(data), 0o600) }
+func osReadFile(path string) ([]byte, error) { return os.ReadFile(path) }
+func stringsContains(s, sub string) bool     { return strings.Contains(s, sub) }
+func stringsCount(s, sub string) int         { return strings.Count(s, sub) }
+func timeNow() time.Time                     { return time.Now() }

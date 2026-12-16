@@ -159,3 +159,6 @@ func keyOf(f *os.File) (statKey, error) {
 
 // backupDirName is where Deck keeps per-batch backups.
 const backupDirName = ".tmp-backup/deck"
+
+// SetTransferHook 注入迁移检查点（测试用）。
+func (r *Root) SetTransferHook(hook func(string) error) { r.transferHook = hook }

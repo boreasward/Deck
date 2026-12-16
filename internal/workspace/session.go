@@ -27,6 +27,7 @@ type Session struct {
 	root       *journal.Root
 	Authorized bool
 	undo       *undoRecord
+	prefs      *Preferences
 }
 
 // NewSession 建立空会话。
