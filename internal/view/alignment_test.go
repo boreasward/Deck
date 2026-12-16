@@ -1,12 +1,54 @@
 package view
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
 	"deck/internal/outline"
 )
+
+// TestClearCompletedIncludesNested 验证 AC-10 的清除口径与 AC-9 一致：
+// 已完成区计数与清除范围都含分组内已完成的子树，未完成任务保留。
+func TestClearCompletedIncludesNested(t *testing.T) {
+	sh, s := newShellWithToday(t)
+	tt := ui.NewTester(sh.Body, 960, 640)
+	defer tt.Close()
+	tt.Frame()
+	if _, err := s.OpenToday(); err != nil {
+		t.Fatal(err)
+	}
+	shotGroup(t, sh, s, "组")
+	shotAdd(t, sh, s, "写作初稿", true, "组") // 组内完成叶子
+	shotAdd(t, sh, s, "核对资料", false, "组")
+	shotAdd(t, sh, s, "回复邮件", true, "") // 根级完成树
+	shotAdd(t, sh, s, "整理周报", false, "")
+	sh.refreshToday()
+	tt.Frame()
+
+	if !tt.HasText("已完成 2") {
+		t.Fatalf("完成区应计组内叶子与根级树共 2 项 %q", tt.Texts())
+	}
+	if err := tt.Click("清除已完成"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	// 清除后：两处完成项都从日记消失，未完成任务与分组保留。
+	state, err := s.RefreshToday()
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(state.Today.Raw)
+	if strings.Contains(text, "写作初稿") || strings.Contains(text, "回复邮件") {
+		t.Errorf("清除漏删完成项: %q", text)
+	}
+	for _, keep := range []string{"组", "核对资料", "整理周报"} {
+		if !strings.Contains(text, keep) {
+			t.Errorf("清除误删未完成项 %q: %q", keep, text)
+		}
+	}
+}
 
 // TestTodayAlignment 验证 Today 页与交互稿对齐的信息增强：
 //   - 「今日任务 N」待办计数与两种空状态文案；
@@ -59,6 +101,14 @@ func TestTodayAlignment(t *testing.T) {
 	}
 	if !tt.HasText("今日任务 2") {
 		t.Errorf("完成一项后计数应为 2 %q", tt.Texts())
+	}
+	// AC-9：已完成的写作初稿连同子树移入已完成区——主列表不再渲染它，
+	// 完成区显示「已完成 1」（默认折叠只计总数）。
+	if tt.HasText("写作初稿") {
+		t.Errorf("已完成子树仍渲染在主列表 %q", tt.Texts())
+	}
+	if !tt.HasText("已完成 1") {
+		t.Errorf("组内完成叶子未计入已完成区 %q", tt.Texts())
 	}
 
 	// 撤销横幅显示子树数：删除带子树的「组」→ 1 棵。

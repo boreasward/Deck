@@ -57,7 +57,7 @@ func (s *Shell) toggleSelect(id int, extend bool) {
 }
 
 // visibleOrder 返回当前可见行的 ID，主列表在前、已完成区展开项在后。
-// 已折叠的分组子树不可见，不参与选择（AC-11）。
+// 已折叠的分组子树与已完成区折叠时的完成树不可见，不参与选择（AC-11）。
 func (s *Shell) visibleOrder() []int {
 	m := s.today
 	var order []int
@@ -65,8 +65,15 @@ func (s *Shell) visibleOrder() []int {
 		return nil
 	}
 	proj := outline.Project(m.doc)
+	completed := map[int]bool{}
+	for _, id := range proj.Completed {
+		completed[id] = true
+	}
 	var walk func(*outline.Node)
 	walk = func(n *outline.Node) {
+		if completed[n.ID] && !m.completedExpanded.Get() {
+			return // 完成子树折叠时不可见（任何层级，AC-9）
+		}
 		order = append(order, n.ID)
 		if len(n.Children) > 0 && s.isFolded(proj, n) {
 			return
@@ -76,12 +83,6 @@ func (s *Shell) visibleOrder() []int {
 		}
 	}
 	for _, n := range m.doc.Roots {
-		count := proj.Progress[n.ID]
-		if n.State == outline.CheckChecked && (count.Total == 0 || count.Done == count.Total) {
-			if !m.completedExpanded.Get() {
-				continue // 折叠的完成树不可见，不参与选择
-			}
-		}
 		walk(n)
 	}
 	return order
@@ -215,17 +216,10 @@ func (s *Shell) ClearCompletedVisible() bool {
 	return len(completedRootIDs(m.doc)) > 0
 }
 
-// completedRootIDs 返回全部已完成根，含尚未展示的条目。
+// completedRootIDs 返回全部已完成根（含尚未展示的条目与分组内的完成
+// 子树），与已完成区的计数和渲染同口径（Project.Completed）。
 func completedRootIDs(doc *outline.Document) []int {
-	p := outline.Project(doc)
-	var ids []int
-	for _, n := range doc.Roots {
-		count := p.Progress[n.ID]
-		if n.State == outline.CheckChecked && (count.Total == 0 || count.Done == count.Total) {
-			ids = append(ids, n.ID)
-		}
-	}
-	return ids
+	return outline.Project(doc).Completed
 }
 
 // ClickClearCompleted 清除全部已完成条目（含未展示项），保留未完成任务。

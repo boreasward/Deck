@@ -7,17 +7,29 @@ import (
 )
 
 // completedPage 渲染已完成区：总数、展开按钮和当前页的完成树。
-// 折叠偏好由 workspace.Preferences 持久化（按库按日）。
+// 完成树取 Project.Completed——含分组内的完成子树（AC-9：已完成且无
+// 未完成后代的任务连同子树移入该区，每棵只计一项）。折叠偏好由
+// workspace.Preferences 持久化（按库按日）。
 func completedPage(s *Shell) {
 	m := s.today
 	if m == nil || m.doc == nil {
 		return
 	}
 	p := outline.Project(m.doc)
+	byID := map[int]*outline.Node{}
+	var collect func(*outline.Node)
+	collect = func(n *outline.Node) {
+		byID[n.ID] = n
+		for _, c := range n.Children {
+			collect(c)
+		}
+	}
+	for _, r := range m.doc.Roots {
+		collect(r)
+	}
 	var roots []*outline.Node
-	for _, n := range m.doc.Roots {
-		count := p.Progress[n.ID]
-		if n.State == outline.CheckChecked && (count.Total == 0 || count.Done == count.Total) {
+	for _, id := range p.Completed {
+		if n := byID[id]; n != nil {
 			roots = append(roots, n)
 		}
 	}
@@ -50,7 +62,9 @@ func completedPage(s *Shell) {
 		limit = 5
 	}
 	for i := 0; i < len(roots) && i < limit; i++ {
-		s.renderTodayTree(roots[i], 0)
+		// 完成树整体重用主列表行渲染；Project 的完成根是最大子树，
+		// 其内部不再嵌套完成根，传空集合避免误跳自身。
+		s.renderTodayTree(roots[i], 0, p, map[int]bool{})
 	}
 	if len(roots) > limit {
 		ui.Button("显示更多").OnClick(func() {

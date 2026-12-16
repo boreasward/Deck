@@ -302,14 +302,17 @@ func (s *Shell) todayPanel() {
 					return
 				}
 				proj := outline.Project(m.doc)
+				completedSet := map[int]bool{}
+				for _, id := range proj.Completed {
+					completedSet[id] = true
+				}
 				shown := false
 				for _, n := range m.doc.Roots {
-					count := proj.Progress[n.ID]
-					if n.State == outline.CheckChecked && (count.Total == 0 || count.Done == count.Total) {
+					if completedSet[n.ID] {
 						continue // 已完成根移入已完成区
 					}
 					shown = true
-					s.renderTodayTree(n, 0)
+					s.renderTodayTree(n, 0, proj, completedSet)
 				}
 				// 空状态：全部完成或尚无任务（交互稿空态文案）。
 				if !shown {

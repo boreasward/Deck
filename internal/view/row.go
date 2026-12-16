@@ -15,35 +15,39 @@ type rowDraft struct {
 	focus bool
 }
 
-func (s *Shell) renderTodayTree(n *outline.Node, depth int) {
-	s.renderTaskRow(n, depth)
+// renderTodayTree 渲染一棵主列表树：已完成子树移入已完成区，不在主
+// 列表渲染（AC-9，含分组内的完成子树）。
+func (s *Shell) renderTodayTree(n *outline.Node, depth int, proj outline.Projection, completedSet map[int]bool) {
+	if completedSet[n.ID] {
+		return
+	}
+	s.renderTaskRow(n, depth, proj)
 	// 折叠时不渲染后代。
-	if s.foldedNow(n) {
+	if s.foldedNow(n, proj) {
 		return
 	}
 	for _, child := range n.Children {
-		s.renderTodayTree(child, depth+1)
+		s.renderTodayTree(child, depth+1, proj, completedSet)
 	}
 }
 
 // foldedNow 按当前投影报告节点是否折叠（无偏好时永为展开）。
-func (s *Shell) foldedNow(n *outline.Node) bool {
+func (s *Shell) foldedNow(n *outline.Node, proj outline.Projection) bool {
 	m := s.today
 	if m == nil || m.doc == nil || m.prefs == nil || len(n.Children) == 0 {
 		return false
 	}
-	p := outline.Project(m.doc)
-	return s.isFolded(p, n)
+	return s.isFolded(proj, n)
 }
 
-func (s *Shell) renderTaskRow(n *outline.Node, depth int) {
+func (s *Shell) renderTaskRow(n *outline.Node, depth int, proj outline.Projection) {
 	m := s.today
 	base := m.state
 	disabled := func() bool { return m.reason.Get() != "" }
 	selected := s.rowSelected(n.ID)
 	// 行内进度 m/n：全部后代任务中已完成数（含已移入已完成区的后代，
 	// 分组不计；AC-9 的进度口径），有后代任务时显示在标题旁。
-	prog := outline.Project(m.doc).Progress[n.ID]
+	prog := proj.Progress[n.ID]
 	ui.Row().Style(Gap(6), style.PaddingLeft(12+depth*16), style.Align(style.Center)).Children(func() {
 		// 捕获本行点击携带的修饰键，供选择框分流（AC-11）。
 		trackMods := func(event ui.PointerEvent) {
@@ -78,12 +82,11 @@ func (s *Shell) renderTaskRow(n *outline.Node, depth int) {
 		// 分组折叠箭头：有子项时显示，点击切换。
 		if n.Kind == outline.KindGroup && len(n.Children) > 0 {
 			label := "折叠 " + n.Title
-			if s.foldedNow(n) {
+			if s.foldedNow(n, proj) {
 				label = "展开 " + n.Title
 			}
 			ui.Button(label).OnClick(func() {
-				p := outline.Project(m.doc)
-				s.toggleFold(p, n)
+				s.toggleFold(proj, n)
 			})
 		}
 		if n.Kind == outline.KindTask {
@@ -142,8 +145,7 @@ func (s *Shell) renderTaskRow(n *outline.Node, depth int) {
 		if n.Kind == outline.KindGroup && len(n.Children) > 0 {
 			// 单击分组名折叠/展开，不进入编辑。
 			ui.Button("分组 " + n.Title).OnClick(func() {
-				p := outline.Project(m.doc)
-				s.toggleFold(p, n)
+				s.toggleFold(proj, n)
 			})
 		} else {
 			ui.Button(n.Title).OnPointer(func(event ui.PointerEvent) {
