@@ -40,7 +40,29 @@ func (s *Shell) renderTaskRow(n *outline.Node, depth int) {
 	m := s.today
 	base := m.state
 	disabled := func() bool { return m.reason.Get() != "" }
+	selected := s.rowSelected(n.ID)
 	ui.Row().Style(Gap(6), style.PaddingLeft(12+depth*16), style.Align(style.Center)).Children(func() {
+		// 选择框：单击切换，⌘/Shift 组合语义由 ToggleSelect 处理。
+		check := NewSignal(selected)
+		ui.Checkbox(check, "选择 "+n.Title)
+		firstCheck := true
+		ui.Watch(func() bool { return check.Get() }, func(value, prev bool) {
+			if firstCheck {
+				firstCheck = false
+				return
+			}
+			if value != prev {
+				s.ToggleSelect(n.ID, false)
+				m.redraw()
+			}
+		})
+		// 删除行：移除该行及整个子树。
+		ui.Button("删除").Label("删除 "+n.Title).Disabled(disabled).OnClick(func() {
+			if err := s.DeleteOne(n.ID, base); err != nil {
+				m.message.Set(err.Error())
+			}
+			m.redraw()
+		})
 		// 分组折叠箭头：有子项时显示，点击切换。
 		if n.Kind == outline.KindGroup && len(n.Children) > 0 {
 			label := "折叠 " + n.Title

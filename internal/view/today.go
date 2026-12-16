@@ -121,6 +121,29 @@ func (m *todayModel) reset() {
 }
 func (m *todayModel) redraw() { m.generation.Update(func(v int) int { return v + 1 }) }
 
+// rowSelected 报告一行当前是否被选中。
+func (s *Shell) rowSelected(id int) bool {
+	if s.today == nil || s.today.selection == nil {
+		return false
+	}
+	return s.today.selection.selected[id]
+}
+
+// DeleteOne 删除单行及其子树（可撤销）。
+func (s *Shell) DeleteOne(id int, base workspace.TodayState) error {
+	err := s.session.Delete([]int{id}, false, base)
+	s.loadToday(false)
+	return err
+}
+
+// UndoDeadline 返回当前可撤销删除的截止时间（横幅显示用）。
+func (s *Shell) UndoDeadline(base workspace.TodayState) time.Time {
+	if s.session == nil {
+		return time.Time{}
+	}
+	return s.session.UndoDeadline(base)
+}
+
 // refreshToday 显式重载 Today 快照（测试与外部保存通知使用）。
 func (s *Shell) refreshToday() { s.loadToday(false) }
 
@@ -197,6 +220,53 @@ func (s *Shell) todayPanel() {
 		})
 		ui.Text(m.reason)
 		ui.Text(m.message)
+		// 批量条：有选中时显示选中数与批量动作。
+		ui.Dynamic(func() {
+			m.generation.Get()
+			if n := s.SelectedCount(); n > 0 {
+				ui.Row().Style(Gap(8)).Children(func() {
+					ui.Text(func() string {
+						if s.DeleteConfirmPending() {
+							return "再次点击确认删除"
+						}
+						return "已选 " + itoa(n) + " 项"
+					})
+					ui.Button("完成所选").OnClick(func() {
+						if err := s.CompleteSelected(); err != nil {
+							m.message.Set(err.Error())
+						}
+						m.redraw()
+					})
+					ui.Button("删除所选").OnClick(func() {
+						if err := s.DeleteSelected(); err != nil {
+							m.message.Set(err.Error())
+						}
+						m.redraw()
+					})
+					ui.Button("取消选择").OnClick(func() {
+						s.ClearSelection()
+						m.redraw()
+					})
+				})
+			}
+		})
+		// 撤销横幅：10 秒内有可撤销删除时显示。
+		ui.Dynamic(func() {
+			m.generation.Get()
+			if !s.UndoDeadline(m.state).IsZero() {
+				ui.Row().Style(Gap(8)).Children(func() {
+					ui.Text("已删除，10 秒内可撤销")
+					ui.Button("撤销删除").OnClick(func() {
+						if err := s.UndoToday(); err != nil {
+							m.message.Set(err.Error())
+						} else {
+							s.loadToday(false)
+						}
+						m.redraw()
+					})
+				})
+			}
+		})
 		ui.ScrollView().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
 			ui.Dynamic(func() {
 				m.rendering = true
@@ -214,7 +284,31 @@ func (s *Shell) todayPanel() {
 					s.renderTodayTree(n, 0)
 				}
 				completedPage(s)
+				// 清除入口：有已完成条目时显示。
+				if s.ClearCompletedVisible() {
+					ui.Button("清除已完成").OnClick(func() {
+						if err := s.ClickClearCompleted(); err != nil {
+							m.message.Set(err.Error())
+						}
+						m.redraw()
+					})
+				}
 			})
 		})
 	})
+}
+
+// itoa 是小整数转字符串（避免 fmt 依赖）。
+func itoa(n int) string {
+	if n == 0 {
+		return "0"
+	}
+	var buf [20]byte
+	i := len(buf)
+	for n > 0 {
+		i--
+		buf[i] = byte('0' + n%10)
+		n /= 10
+	}
+	return string(buf[i:])
 }

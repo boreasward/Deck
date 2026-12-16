@@ -20,8 +20,18 @@ func (s *Shell) initSelection() {
 	}
 }
 
-// ToggleSelect 按 ⌘/Ctrl 语义切换单项；Shift 按锚点选范围。
+// ToggleSelect 按 ⌘/Ctrl 语义切换单项；Shift 按锚点选范围。改变后驱动面板重绘。
 func (s *Shell) ToggleSelect(id int, extend bool) {
+	s.initSelection()
+	before := len(s.today.selection.selected)
+	s.toggleSelect(id, extend)
+	if len(s.today.selection.selected) != before && !s.today.rendering {
+		s.today.redraw()
+	}
+}
+
+// toggleSelect 是选择本体逻辑。
+func (s *Shell) toggleSelect(id int, extend bool) {
 	s.initSelection()
 	m := s.today.selection
 	if extend {
