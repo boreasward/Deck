@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>Deck</title>
+  <defs>
+    <path id="tile" d="M390 100H634C731 100 784 100 834 134C858 150 874 166 890 190C924 240 924 293 924 390V634C924 731 924 784 890 834C874 858 858 874 834 890C784 924 731 924 634 924H390C293 924 240 924 190 890C166 874 150 858 134 834C100 784 100 731 100 634V390C100 293 100 240 134 190C150 166 166 150 190 134C240 100 293 100 390 100Z"/>
+    <linearGradient id="porcelain" x2="0.25" y2="1">
+      <stop stop-color="#ffffff"/><stop offset=".54" stop-color="#f9fbff"/><stop offset="1" stop-color="#e4ebfa"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#fff"/><stop offset=".75" stop-color="#f1f5ff"/><stop offset="1" stop-color="#c7d2e8"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2=".28" y2="1">
+      <stop stop-color="#9ce6ff"/><stop offset=".38" stop-color="#72baff"/><stop offset="1" stop-color="#5085f6"/>
+    </linearGradient>
+    <linearGradient id="blue" x1=".1" y1="0" x2=".48" y2="1">
+      <stop stop-color="#479fff"/><stop offset=".42" stop-color="#2878f9"/><stop offset=".8" stop-color="#2559eb"/><stop offset="1" stop-color="#2947d6"/>
+    </linearGradient>
+    <linearGradient id="edge" x2="0" y2="1">
+      <stop stop-color="#ffffff" stop-opacity=".72"/><stop offset=".48" stop-color="#ffffff" stop-opacity=".12"/><stop offset="1" stop-color="#1226a2" stop-opacity=".34"/>
+    </linearGradient>
+    <filter id="soft" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="17"/></filter>
+    <filter id="tight" x="-40%" y="-40%" width="180%" height="180%" color-interpolation-filters="sRGB"><feGaussianBlur stdDeviation="5"/></filter>
+    <rect id="card" width="476" height="508" rx="111"/>
+    <path id="tasks" d="M112 142H364M112 254H289M112 366H212" fill="none" stroke-width="50" stroke-linecap="round"/>
+  </defs>
+  <g xmlns:xlink="http://www.w3.org/1999/xlink">
+    <use xlink:href="#tile" y="14" fill="#122040" opacity=".23" filter="url(#soft)"/>
+    <use xlink:href="#tile" y="5" fill="#233357" opacity=".19" filter="url(#tight)"/>
+    <use xlink:href="#tile" fill="url(#porcelain)" stroke="#8295bf" stroke-opacity=".28" stroke-width="2"/>
+    <use xlink:href="#tile" transform="translate(5 5) scale(.990234375)" fill="none" stroke="url(#rim)" stroke-width="7"/>
+    <g transform="rotate(-11 512 512)">
+      <g transform="translate(221 202)">
+        <use xlink:href="#card" y="15" fill="#1350cb" opacity=".21" filter="url(#soft)"/>
+        <use xlink:href="#card" y="5" fill="#467de1"/>
+        <use xlink:href="#card" fill="url(#sky)" stroke="url(#edge)" stroke-width="5"/>
+      </g>
+      <g transform="translate(327 314)">
+        <use xlink:href="#card" y="24" fill="#0d2c9c" opacity=".32" filter="url(#soft)"/>
+        <use xlink:href="#card" y="10" fill="#122e9c" opacity=".36" filter="url(#tight)"/>
+        <use xlink:href="#card" y="6" fill="#243fbb" stroke="#fff" stroke-width="30"/>
+        <use xlink:href="#card" fill="url(#blue)" stroke="url(#edge)" stroke-width="5"/>
+        <use xlink:href="#tasks" y="6" stroke="#0834b0" opacity=".27" filter="url(#tight)"/>
+        <use xlink:href="#tasks" stroke="#fff"/>
+      </g>
+    </g>
+  </g>
+</svg>
