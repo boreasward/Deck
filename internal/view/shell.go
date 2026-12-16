@@ -62,7 +62,7 @@ type Shell struct {
 	hcInputEl, vaultInputEl, sqliteInputEl ui.Element
 	// 新增运行时表单信号与编辑表单。
 	runtimeNewID, runtimeNewPath, runtimeFormError *Signal[string]
-	runtimeEditForm *runtimeForm
+	runtimeEditForm                                *runtimeForm
 	// runtimeGeneration 驱动设置页重绘。
 	runtimeGeneration *Signal[int]
 	// vaultInput / vaultStatus 是设置页的笔记库输入与校验状态。
@@ -99,20 +99,20 @@ type Shell struct {
 func NewShell(cfg settings.Config) *Shell {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Shell{
-		Page:         NewSignal(PageToday),
-		defaultText:  NewSignal("未设置"),
-		sqliteStatus: NewSignal("数据库：未设置"),
-		hcInput:      NewSignal(cfg.HCPath),
-		hcStatus:     NewSignal("未测试"),
-		vaultInput:   NewSignal(cfg.Vault),
-		vaultStatus:  NewSignal("未校验"),
-		sqliteInput:  NewSignal(cfg.SQLite),
-		authorized:   NewSignal(false),
+		Page:              NewSignal(PageToday),
+		defaultText:       NewSignal("未设置"),
+		sqliteStatus:      NewSignal("数据库：未设置"),
+		hcInput:           NewSignal(cfg.HCPath),
+		hcStatus:          NewSignal("未测试"),
+		vaultInput:        NewSignal(cfg.Vault),
+		vaultStatus:       NewSignal("未校验"),
+		sqliteInput:       NewSignal(cfg.SQLite),
+		authorized:        NewSignal(false),
 		runtimeGeneration: NewSignal(0),
-		cfg:          cfg,
-		ctx:          ctx,
-		cancel:       cancel,
-		runtimes:     &runtimesEditor{views: map[string]*runtimeView{}},
+		cfg:               cfg,
+		ctx:               ctx,
+		cancel:            cancel,
+		runtimes:          &runtimesEditor{views: map[string]*runtimeView{}},
 	}
 }
 
@@ -211,18 +211,18 @@ func (s *Shell) settingsPanel() {
 		}
 		e.mu.Unlock()
 		cfg := s.Config()
-			for _, id := range order {
-				s.runtimePanelRow(id, views[id], cfg)
+		for _, id := range order {
+			s.runtimePanelRow(id, views[id], cfg)
+		}
+		ui.Dynamic(func() {
+			s.runtimeGeneration.Get()
+			s.initRuntimeForms()
+			s.runtimeAddRow()
+			if f := s.runtimeEditForm; f != nil && f.open.Get() {
+				s.runtimeEditorPanel(f)
 			}
-			ui.Dynamic(func() {
-				s.runtimeGeneration.Get()
-				s.initRuntimeForms()
-				s.runtimeAddRow()
-				if f := s.runtimeEditForm; f != nil && f.open.Get() {
-					s.runtimeEditorPanel(f)
-				}
-			})
 		})
+	})
 }
 
 // runtimeEditorPanel 渲染编辑表单：标识、路径、模型列表、默认模型与启动参数。

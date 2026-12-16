@@ -343,7 +343,7 @@ func (s *Shell) runtimePanelRow(id string, rv *runtimeView, cfg settings.Config)
 				s.redrawRuntimePanel()
 			}
 		})
-		ui.Button("编辑 "+id).OnClick(func() { s.openRuntimeEditor(id) })
+		ui.Button("编辑 " + id).OnClick(func() { s.openRuntimeEditor(id) })
 		ui.Button("删除").OnClick(func() { s.RemoveRuntime(id) })
 	})
 }
