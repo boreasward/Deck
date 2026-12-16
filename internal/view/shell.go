@@ -95,6 +95,10 @@ type Shell struct {
 	cancelCalls atomic.Int32
 	// closed 标记外壳已关闭。
 	closed atomic.Bool
+	// todayKeyMods 是今天页最近一次指针点击携带的修饰键，供
+	// 选择框分流 Shift 范围与 ⌘ 追加（AC-11）。测试可用
+	// SetTodayKeyMods 注入。
+	todayKeyMods ui.Modifiers
 }
 
 // NewShell 建立外壳，初始停留在 Today 页。

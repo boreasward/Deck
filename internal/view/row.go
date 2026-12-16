@@ -42,17 +42,26 @@ func (s *Shell) renderTaskRow(n *outline.Node, depth int) {
 	disabled := func() bool { return m.reason.Get() != "" }
 	selected := s.rowSelected(n.ID)
 	ui.Row().Style(Gap(6), style.PaddingLeft(12+depth*16), style.Align(style.Center)).Children(func() {
-		// 选择框：单击切换，⌘/Shift 组合语义由 ToggleSelect 处理。
-		check := NewSignal(selected)
-		ui.Checkbox(check, "选择 "+n.Title)
-		firstCheck := true
-		ui.Watch(func() bool { return check.Get() }, func(value, prev bool) {
-			if firstCheck {
-				firstCheck = false
-				return
+		// 捕获本行点击携带的修饰键，供选择框分流（AC-11）。
+		trackMods := func(event ui.PointerEvent) {
+			if event.Kind == ui.PointerPress {
+				s.todayKeyMods = event.Mods
 			}
-			if value != prev {
+		}
+		// 选择框：无修饰键单击切换单项；Shift 从锚点选连续范围；
+		// ⌘/Ctrl Shift 在当前选择上追加范围（AC-11）。OnClick 覆盖
+		// Checkbox 内建 toggle，避免重复翻转。
+		check := NewSignal(selected)
+		ui.Checkbox(check, "选择 "+n.Title).OnPointer(trackMods).OnClick(func() {
+			if s.todayKeyMods&ui.Shift != 0 {
+				// Shift（含 ⌘Shift）：从锚点选范围；追加语义由
+				// toggleSelect 自身保证（只在原有集合上扩）。
+				s.toggleSelect(n.ID, true)
+			} else {
+				// 无修饰键或 ⌘/Ctrl 单击：切换单项。
 				s.ToggleSelect(n.ID, false)
+			}
+			if !s.today.rendering {
 				m.redraw()
 			}
 		})
@@ -135,6 +144,7 @@ func (s *Shell) renderTaskRow(n *outline.Node, depth int) {
 			})
 		} else {
 			ui.Button(n.Title).OnPointer(func(event ui.PointerEvent) {
+				trackMods(event)
 				if event.Kind == ui.PointerRelease && event.Button == 0 && event.Clicks == 2 {
 					startEdit(false)
 				}
