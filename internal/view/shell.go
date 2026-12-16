@@ -163,7 +163,8 @@ func (s *Shell) Close() {
 // Body 渲染外壳的全部内容，供窗口和测试共用。
 func (s *Shell) Body() {
 	// 页签索引与页面一一对应：PageToday=0, PageSettings=1, PageAgents=2。
-	tab := ui.NewSignal(int(s.Page.Get()))
+	// Peek 有意只读一次初始化；后续由下方双向 Watch 同步。
+	tab := ui.NewSignal(int(s.Page.Peek()))
 	// 页签点击与外部页面驱动双向同步，均在主线程的响应式系统内。
 	ui.Watch[int](func() int { return tab.Get() }, func(v, _ int) {
 		if Page(v) != s.Page.Get() {

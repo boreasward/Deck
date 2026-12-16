@@ -15,11 +15,14 @@ type todayModel struct {
 	input, message, reason *ui.Signal[string]
 	group                  *ui.Signal[bool]
 	generation             *ui.Signal[int]
-	state                  workspace.TodayState
-	doc                    *outline.Document
-	draft                  *workspace.TodayState
-	row                    *rowDraft
-	inputElement           ui.Element
+	// loadEpoch 是装载触发器：从不变化，Today 面板每次建立时由 Watch
+	// 首跑装载一次（组件体只读不写，写在 Watch 的 apply 中）。
+	loadEpoch    *ui.Signal[int]
+	state        workspace.TodayState
+	doc          *outline.Document
+	draft        *workspace.TodayState
+	row          *rowDraft
+	inputElement ui.Element
 	// loading 防止 loadToday 重入；rendering 防止重绘期间再触发重绘。
 	loading, rendering bool
 	prefs              *workspace.Preferences
@@ -30,7 +33,7 @@ type todayModel struct {
 
 func (s *Shell) AttachSession(session *workspace.Session) {
 	s.session = session
-	s.today = &todayModel{input: NewSignal(""), message: NewSignal(""), reason: NewSignal(""), group: NewSignal(false), generation: NewSignal(0), completedExpanded: NewSignal(false)}
+	s.today = &todayModel{input: NewSignal(""), message: NewSignal(""), reason: NewSignal(""), group: NewSignal(false), generation: NewSignal(0), loadEpoch: NewSignal(0), completedExpanded: NewSignal(false)}
 	if path := s.cfg.Vault; path != "" {
 		s.vaultInput.Set(path)
 		if err := session.Switch(path); err == nil {
@@ -165,7 +168,12 @@ func (s *Shell) todayPanel() {
 		ui.Text("请选择笔记库")
 		return
 	}
-	s.loadToday(true)
+	// 装载 Today 放在 Watch 的 apply：组件体只读不写（MyGo 响应式规则）。
+	// loadEpoch 从不变化，apply 只在面板建立（含每次切回 Today 重建）时
+	// 跑一次；后续刷新由下方 tick 与各操作回调触发。
+	ui.Watch(func() int { return m.loadEpoch.Get() }, func(_, _ int) {
+		s.loadToday(true)
+	})
 	ctx := ui.Current()
 	var stop func()
 	var tick func()
