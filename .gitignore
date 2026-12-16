@@ -9,3 +9,5 @@ build/
 
 # 本地临时目录
 .deck-tmp/
+
+.env
