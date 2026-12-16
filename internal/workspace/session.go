@@ -4,26 +4,29 @@ package workspace
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"sync"
 	"time"
 
 	"deck/internal/journal"
+	"deck/internal/outline"
 )
 
 // Op 是一次用户提交的操作。
 type Op struct {
 	Type  string
 	Title string
+	Base  []byte // 提交时的基准原文；非 nil 时与磁盘逐字节比对
 }
 
 // Session 串行处理 Today 的命令，绑定当前库并保存授权状态。
 type Session struct {
+	mu         sync.Mutex
 	clock      func() time.Time
 	epoch      int
 	day        string
 	root       *journal.Root
 	Authorized bool
+	undo       *undoRecord
 }
 
 // NewSession 建立空会话。
@@ -42,6 +45,8 @@ func (s *Session) Today() string { return s.Now().Format("2006-01-02") }
 
 // Switch 只读校验候选库后切换；失败保留原状态。
 func (s *Session) Switch(path string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	root, err := journal.OpenRoot(path)
 	if err != nil {
 		return err
@@ -55,13 +60,41 @@ func (s *Session) Switch(path string) error {
 	}
 	s.root = root
 	s.Authorized = false // 换库须重新授权
+	s.epoch++
+	s.undo = nil
 	return nil
 }
 
 // Authorize 授予当前库的 Deck 写入授权。
-func (s *Session) Authorize() { s.Authorized = s.root != nil }
+func (s *Session) Authorize() { s.mu.Lock(); defer s.mu.Unlock(); s.Authorized = s.root != nil }
+func (s *Session) Revoke() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.Authorized = false
+	s.undo = nil
+	s.epoch++
+}
+func (s *Session) Close() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.root != nil {
+		s.root.Close()
+		s.root = nil
+	}
+	s.Authorized = false
+	s.undo = nil
+	s.epoch++
+}
+func (s *Session) Vault() (string, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.root == nil {
+		return "", false
+	}
+	return s.root.Path, s.Authorized
+}
 
-// Submit 串行处理一条命令：无授权拒绝，Add 在 Today 建档并追加任务。
+// Submit 串行处理一条命令：无授权拒绝，编辑走单写队列。
 func (s *Session) Submit(op Op) (string, error) {
 	if s.root == nil {
 		return "", errors.New("尚未选择笔记库")
@@ -69,30 +102,22 @@ func (s *Session) Submit(op Op) (string, error) {
 	if !s.Authorized {
 		return "", errors.New("尚未授权写入当前库")
 	}
-	day := s.Today()
-	rel := "01-journal/daily/" + day + ".md"
-	full := filepath.Join(s.root.Path, rel)
-	var current []byte
-	if data, err := os.ReadFile(full); err == nil {
-		current = data
+	if op.Type != "add" {
+		return "", errors.New("未知操作")
 	}
-	g := s.root.Guard(rel, day)
-	g.Authorized = true
-	g.Expected = current
-	var next []byte
-	if current == nil {
-		next = []byte("## Herdr Todos\n- [ ] " + op.Title + "\n")
-	} else {
-		next = append([]byte(nil), current...)
-		if !endsWithNewline(next) {
-			next = append(next, '\n')
-		}
-		next = append(next, []byte("- [ ] "+op.Title+"\n")...)
-	}
-	if err := s.root.Commit(g, next); err != nil {
+	base, err := s.OpenToday()
+	if err != nil {
 		return "", err
 	}
-	return day, nil
+	if op.Base != nil && string(op.Base) != string(base.Today.Raw) {
+		return "", ErrConflict
+	}
+	doc, err := outline.Parse(base.Today.Raw)
+	if err != nil {
+		return "", err
+	}
+	err = s.Apply(outline.Op{Type: outline.OpAdd, Title: op.Title, Kind: outline.KindTask, Version: doc.Version}, base)
+	return base.Scope.Day, err
 }
 
 func endsWithNewline(b []byte) bool {

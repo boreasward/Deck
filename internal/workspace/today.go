@@ -34,7 +34,11 @@ func (s *Session) bumpEpoch() {
 
 // OpenToday 按当前本地日期返回两篇快照。今天不存在时按模板建档；缺任务
 // 小节时只在文末补空行与标题。昨天只读，不补建。未决批次先于建档拒绝。
-func (s *Session) OpenToday() (TodayState, error) {
+func (s *Session) OpenToday() (TodayState, error)    { return s.readToday(true) }
+func (s *Session) RefreshToday() (TodayState, error) { return s.readToday(false) }
+func (s *Session) readToday(initialize bool) (TodayState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if s.root == nil {
 		return TodayState{}, fmt.Errorf("尚未选择笔记库")
 	}
@@ -45,6 +49,7 @@ func (s *Session) OpenToday() (TodayState, error) {
 	if s.day != day {
 		s.day = day
 		s.bumpEpoch()
+		s.undo = nil
 	}
 
 	// 未决批次先于建档检查：相关日期禁止初始化或写入。
@@ -71,22 +76,22 @@ func (s *Session) OpenToday() (TodayState, error) {
 	if err != nil {
 		return TodayState{}, err
 	}
-	if !today.Exists && readOnly == "" {
+	if initialize && s.Authorized && !today.Exists && readOnly == "" {
 		next, err := initDaily(config, day)
 		if err != nil {
 			return TodayState{}, err
 		}
-		g := s.root.Guard("01-journal/daily/"+day+".md", day)
+		g := s.guard(today)
 		g.Authorized = s.Authorized
 		g.Expected = nil
-		if err := s.root.Commit(g, next); err != nil {
+		if commitErr := s.root.Commit(g, next); commitErr != nil {
 			// Obsidian 抢先建档：重读并保留对方内容。
 			today, err = s.root.Read(day)
 			if err != nil {
 				return TodayState{}, err
 			}
 			if !today.Exists {
-				return TodayState{}, fmt.Errorf("建档失败: %w", err)
+				return TodayState{}, fmt.Errorf("建档失败: %w", commitErr)
 			}
 		} else {
 			today, err = s.root.Read(day)
@@ -96,11 +101,11 @@ func (s *Session) OpenToday() (TodayState, error) {
 		}
 	}
 	// 已有文件但缺任务小节：补分隔空行和标题（仅一次）。
-	if today.Exists && readOnly == "" && s.Authorized {
+	if initialize && today.Exists && readOnly == "" && s.Authorized {
 		doc, err := outline.Parse(today.Raw)
 		if err == nil && !doc.HasSection {
 			next := appendMissingSection(today.Raw)
-			g := s.root.Guard("01-journal/daily/"+day+".md", day)
+			g := s.guard(today)
 			g.Authorized = true
 			g.Expected = today.Raw
 			if err := s.root.Commit(g, next); err == nil {

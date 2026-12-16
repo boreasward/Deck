@@ -17,6 +17,7 @@ import (
 // Guard 是一次条件写入的全部前置条件：授权、库身份、目标日期与期望原文。
 // put 逐项核对，任何一项不符都拒绝写入。
 type Guard struct {
+	Snapshot   *Snapshot
 	Now        func() time.Time
 	BatchID    string
 	Authorized bool    // Deck 已获该库的写入授权
@@ -45,7 +46,24 @@ func (e guardErr) Error() string { return fmt.Sprintf("第 %d 行：%s", e.line,
 // Commit 把 next 写入 Guard 绑定的目标：核对授权、库身份、日期与路径归属，
 // 重读目标并与 Expected 逐字节比对后原子替换。昨日仅由已确认的迁移写入。
 func (r *Root) Commit(g Guard, next []byte) error {
-	return r.commit(g, next, false)
+	if !g.Authorized {
+		return errors.New("尚未获得 Deck 写入授权")
+	}
+	return r.withVaultLock(func(dir *os.File) error {
+		records, err := r.manifestsAt(dir)
+		if err != nil {
+			return err
+		}
+		for _, m := range records {
+			if m.Today == g.Day || m.Yesterday == g.Day {
+				return fmt.Errorf("批次 %s 待恢复", m.ID)
+			}
+		}
+		if g.Now != nil && g.Now().Format("2006-01-02") != g.Day {
+			return errors.New("日记日期已变更")
+		}
+		return r.commit(g, next, false)
+	})
 }
 
 // commit 是条件写实现；migration=true 时允许写昨日（仅迁移/恢复路径使用）。
@@ -65,7 +83,7 @@ func (r *Root) commit(g Guard, next []byte, _ bool) error {
 	if strings.HasPrefix(filepath.ToSlash(g.Rel), "/") || strings.Contains(g.Rel, "..") {
 		return fmt.Errorf("写入路径越出笔记库: %s", g.Rel)
 	}
-	if !strings.HasPrefix(filepath.ToSlash(g.Rel), dailyDir+"/") {
+	if g.Rel != dailyDir+"/"+g.Day+".md" {
 		return fmt.Errorf("写入目标 %s 不在日记目录", g.Rel)
 	}
 	_ = r.now
@@ -85,7 +103,7 @@ func (r *Root) commit(g Guard, next []byte, _ bool) error {
 
 // put 执行条件写：同目录独占临时文件，写完同步并回读，再原子发布。
 func (r *Root) put(g Guard, next []byte) error {
-	seg, _, err := resolveInside(r.dir, filepath.ToSlash(filepath.Dir(g.Rel)))
+	seg, err := walkDirs(r.dir, dailyDir, false)
 	if err != nil {
 		return fmt.Errorf("日记目录不可用: %w", err)
 	}
@@ -99,6 +117,15 @@ func (r *Root) put(g Guard, next []byte) error {
 	}
 
 	name := filepath.Base(g.Rel)
+	if g.Snapshot != nil {
+		current, err := readAt(seg, g.Day)
+		if err != nil {
+			return err
+		}
+		if !current.Same(*g.Snapshot) {
+			return errors.New("日记身份或内容已变更")
+		}
+	}
 	// 读取当前内容核对期望原文。
 	var current []byte
 	tf, err := openBounded(seg, name, os.O_RDONLY, 0)
