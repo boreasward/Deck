@@ -21,10 +21,11 @@ type Agent struct {
 	LifeText   string // 存活/已退出/未知
 }
 
-// Snapshot 是一次完整清单。
+// Snapshot 是一次完整清单。Stale 表示这份清单来自断线前，不再实时。
 type Snapshot struct {
 	Agents      []Agent
 	Connected   bool
+	Stale       bool
 	ErrorReason string
 }
 
@@ -96,7 +97,7 @@ func isAgent(t hcTerminal) bool {
 // Snapshot 执行 hc ls --all --json 并解析展示字段。
 func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
 	if c == nil || c.HCPath == "" {
-		return Snapshot{}, errors.New("尚未配置 hc 路径")
+		return Snapshot{}, errHCPath
 	}
 	cmd := exec.CommandContext(ctx, c.HCPath, "ls", "--all", "--json")
 	out, err := cmd.Output()
@@ -105,7 +106,7 @@ func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
 	}
 	var listing hcListing
 	if err := json.Unmarshal(out, &listing); err != nil {
-		return Snapshot{}, fmt.Errorf("hc 输出无效: %w", err)
+		return Snapshot{}, fmt.Errorf("%w: %v", errHCOutput, err)
 	}
 	snap := Snapshot{Connected: true}
 	for _, t := range listing.Terminals {
@@ -127,3 +128,7 @@ func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
 	}
 	return snap, nil
 }
+
+// 可分类的失败：路径与输出。
+var errHCPath = errors.New("hc path")
+var errHCOutput = errors.New("hc output")
