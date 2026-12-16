@@ -6,3 +6,6 @@ build/
 # Go
 *.test
 *.out
+
+# 本地临时目录
+.deck-tmp/
