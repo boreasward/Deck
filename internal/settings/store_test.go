@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
@@ -182,6 +183,63 @@ func TestSettingsDefaultLifecycle(t *testing.T) {
 	}
 	if got := s2.Get(); got.Default != "" || len(got.Runtimes) != 1 {
 		t.Errorf("重启后状态不符: %+v", got)
+	}
+}
+
+// TestSettingsFirstRun 验证 AC-1/27/29/31/32/34/35 的首启路径（R8）：
+// 配置目录不存在时（全新 Mac 首次安装），首次保存自动创建目录并成功落盘，
+// 重启（重新 Open）后逐项回读；后续 Update 仍成功。
+func TestSettingsFirstRun(t *testing.T) {
+	// 目录不存在：模拟全新 Mac 上 ~/Library/Application Support/Deck 缺失。
+	dir := filepath.Join(t.TempDir(), "Deck")
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("前置：目录应不存在，Stat err = %v", err)
+	}
+
+	store, err := Open(dir)
+	if err != nil {
+		t.Fatalf("Open（目录不存在）: %v", err)
+	}
+	c := Config{
+		Version: 1,
+		Vault:   "/tmp/vault",
+		Runtimes: []Runtime{
+			{ID: "codex", Executable: "/opt/codex/codex", Models: []string{"m1"}, DefaultModel: "m1", Enabled: true},
+		},
+	}
+	if err := store.Replace(c); err != nil {
+		t.Fatalf("首次保存（目录不存在）失败: %v", err)
+	}
+
+	// 目录已被创建，settings.json 落盘。
+	fi, err := os.Stat(filepath.Join(dir, "settings.json"))
+	if err != nil || fi.IsDir() {
+		t.Fatalf("settings.json 未落盘: %v", err)
+	}
+
+	// 重启（重新 Open）回读一致。
+	s2, err := Open(dir)
+	if err != nil {
+		t.Fatalf("重开: %v", err)
+	}
+	if got := s2.Get(); got.Vault != c.Vault || len(got.Runtimes) != 1 || got.Runtimes[0].ID != "codex" {
+		t.Errorf("重启回读不一致: %+v", got)
+	}
+
+	// 首启后的后续更新（启停、默认项、hc/SQLite 路径）同样成功。
+	if err := s2.Update(func(p *Config) error {
+		p.HCPath = "/usr/local/bin/hc"
+		p.SQLite = "/tmp/deck.db"
+		return nil
+	}); err != nil {
+		t.Fatalf("首启后 Update: %v", err)
+	}
+	s3, err := Open(dir)
+	if err != nil {
+		t.Fatalf("重开 2: %v", err)
+	}
+	if got := s3.Get(); got.HCPath != "/usr/local/bin/hc" || got.SQLite != "/tmp/deck.db" {
+		t.Errorf("二次更新回读不一致: %+v", got)
 	}
 }
 

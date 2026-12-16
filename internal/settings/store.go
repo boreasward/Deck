@@ -104,13 +104,17 @@ func (s *Store) Replace(c Config) error {
 	return s.Update(func(p *Config) error { *p = clone(c); return nil })
 }
 
-// write 原子保存：同目录独占临时文件、同步、替换。
+// write 原子保存：同目录独占临时文件、同步、替换。目录不存在时先创建
+// （全新 Mac 首启时配置目录缺失，首次保存须自建）。
 func (s *Store) write(c Config) error {
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return fmt.Errorf("settings: 编码: %w", err)
 	}
 	data = append(data, '\n')
+	if err := os.MkdirAll(s.dir, 0o755); err != nil {
+		return fmt.Errorf("settings: 建配置目录: %w", err)
+	}
 	tmp, err := os.CreateTemp(s.dir, "settings.json.tmp*")
 	if err != nil {
 		return fmt.Errorf("settings: 建临时文件: %w", err)
