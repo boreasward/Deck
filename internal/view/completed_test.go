@@ -105,3 +105,106 @@ func TestCompletedPage(t *testing.T) {
 		t.Errorf("第三次应 18 项 %q", tt.Texts())
 	}
 }
+
+// TestCompletedExpandedPersisted 验证 AC-10 的“重开保留展开偏好”：
+// 展开/收起已完成区写回按日偏好，同一日重开外壳后仍保留。
+func TestCompletedExpandedPersisted(t *testing.T) {
+	sh, sess := newShellWithToday(t)
+	tt := ui.NewTester(sh.Body, 960, 640)
+	defer tt.Close()
+	sh.Page.Set(PageToday)
+	tt.Frame()
+	// 建三项并全部完成，进入已完成区。
+	base, err := sess.OpenToday()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, title := range []string{"甲", "乙", "丙"} {
+		if !sh.submitToday(outlineAdd(title), base) {
+			t.Fatalf("新增 %s 失败", title)
+		}
+		base, err = sess.RefreshToday()
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := mustDoc(t, base)
+		var id int
+		for _, r := range doc.Roots {
+			if r.Title == title {
+				id = r.ID
+			}
+		}
+		done := true
+		if !sh.submitToday(outline.Op{Type: outline.OpSetDone, ID: id, Done: &done}, base) {
+			t.Fatalf("完成 %s 失败", title)
+		}
+		base, err = sess.RefreshToday()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	sh.refreshToday()
+	tt.Frame()
+	if !tt.HasText("已完成 3") {
+		t.Fatalf("缺已完成区 %q", tt.Texts())
+	}
+
+	// 点击展开：条目出现且偏好写回 true。
+	if err := tt.Click("展开已完成"); err != nil {
+		t.Fatalf("点击展开: %v", err)
+	}
+	tt.Frame()
+	if !tt.HasText("完成 甲") {
+		t.Errorf("展开后条目不可见 %q", tt.Texts())
+	}
+	if sh.today.prefs == nil {
+		t.Fatal("偏好未装载")
+	}
+	if !sh.today.prefs.CompletedExpanded() {
+		t.Error("展开后偏好未写回 true")
+	}
+
+	// 重开外壳：展开状态保留。
+	sh2 := NewShell(sh.Config())
+	if err := sh2.AttachSessionVault(sess); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(sh2.Close)
+	tt2 := ui.NewTester(sh2.Body, 960, 640)
+	defer tt2.Close()
+	sh2.Page.Set(PageToday)
+	tt2.Frame()
+	if !tt2.HasText("完成 甲") {
+		t.Errorf("重开后展开偏好丢失 %q", tt2.Texts())
+	}
+	if tt2.HasText("展开已完成") {
+		t.Errorf("重开后不应再显示展开按钮 %q", tt2.Texts())
+	}
+
+	// 收起：回到折叠并写回 false，同日重开仍收起。
+	if err := tt2.Click("收起已完成"); err != nil {
+		t.Fatalf("点击收起: %v", err)
+	}
+	tt2.Frame()
+	if tt2.HasText("完成 甲") {
+		t.Errorf("收起后条目仍可见 %q", tt2.Texts())
+	}
+	if !tt2.HasText("已完成 3") {
+		t.Errorf("收起后缺总数 %q", tt2.Texts())
+	}
+	if sh2.today.prefs.CompletedExpanded() {
+		t.Error("收起后偏好未写回 false")
+	}
+	sh3 := NewShell(sh.Config())
+	if err := sh3.AttachSessionVault(sess); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(sh3.Close)
+	tt3 := ui.NewTester(sh3.Body, 960, 640)
+	defer tt3.Close()
+	sh3.Page.Set(PageToday)
+	tt3.Frame()
+	if tt3.HasText("完成 甲") {
+		t.Errorf("收起重开后不应展示条目 %q", tt3.Texts())
+	}
+}
