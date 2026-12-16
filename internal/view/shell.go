@@ -206,6 +206,10 @@ func (s *Shell) settingsPanel() {
 			ui.Button("授权 Deck 写入").OnClick(func() { s.SetAuthorized(true) })
 			ui.Button("撤销授权").OnClick(func() { s.SetAuthorized(false) })
 		})
+		// 开关与按钮共用一个入口：拨动开关同样接通或撤销会话授权。
+		ui.Watch(func() bool { return s.authorized.Get() }, func(on, _ bool) {
+			s.SetAuthorized(on)
+		})
 		// SQLite 路径。
 		ui.Row().Style(Gap(8)).Children(func() {
 			s.sqliteInputEl = ui.TextInput(s.sqliteInput).Placeholder("/path/to/deck.db").Label("SQLite 路径").Style(style.Grow(1))

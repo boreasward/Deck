@@ -142,6 +142,59 @@ func TestSettingsPaths(t *testing.T) {
 	}
 }
 
+// TestAuthorizedSwitchSync 验证授权入口一致（QA-4 新发现缺陷）：
+// 拨动授权开关接通或撤销会话授权；点「授权 Deck 写入」按钮后开关
+// 同步显示为开，两个入口不互斥、不脱节。
+func TestAuthorizedSwitchSync(t *testing.T) {
+	dir := t.TempDir()
+	store, _ := settings.Open(dir)
+	sh := NewShell(store.Get())
+	sh.AttachStore(store)
+	s := workspace.NewSession()
+	sh.AttachSession(s)
+	t.Cleanup(sh.Close)
+	vault := testVault(t)
+	sh.ApplyVault(vault)
+
+	tt := ui.NewTester(sh.Body, 960, 640)
+	defer tt.Close()
+	sh.Page.Set(PageSettings)
+	tt.Frame()
+
+	// 拨开关：会话获得授权。
+	if err := tt.Click("授权开关"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := s.Vault(); !ok {
+		t.Error("拨开关后会话未授权")
+	}
+	if !sh.authorized.Get() {
+		t.Error("拨开关后开关信号未置开")
+	}
+
+	// 再拨：撤销授权。
+	if err := tt.Click("授权开关"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := s.Vault(); ok {
+		t.Error("再拨开关后授权未撤销")
+	}
+
+	// 按钮授权：开关同步显示为开。
+	if err := tt.Click("授权 Deck 写入"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := s.Vault(); !ok {
+		t.Error("按钮未授权")
+	}
+	if !sh.authorized.Get() {
+		t.Error("按钮授权后开关未同步为开")
+	}
+}
+
 // TestSwitchVaultFromSettings 验证 AC-33：设置页换库后 Today 隔离。
 func TestSwitchVaultFromSettings(t *testing.T) {
 	dir := t.TempDir()

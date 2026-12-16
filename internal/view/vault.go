@@ -39,7 +39,8 @@ func (s *Shell) ApplyVault(path string) {
 	s.vaultStatus.Set(status)
 }
 
-// SetAuthorized 接通或撤销当前库的 Deck 写入授权。
+// SetAuthorized 接通或撤销当前库的 Deck 写入授权，并同步授权开关的
+// 显示，使开关与按钮两个入口状态一致。
 func (s *Shell) SetAuthorized(on bool) {
 	if s.session == nil {
 		return
@@ -49,6 +50,7 @@ func (s *Shell) SetAuthorized(on bool) {
 	} else {
 		s.session.Revoke()
 	}
+	s.authorized.Set(on)
 }
 
 // VaultStatus 返回笔记库校验状态文案（测试用）。
