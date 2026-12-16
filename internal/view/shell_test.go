@@ -51,7 +51,7 @@ func TestShellOffline(t *testing.T) {
 	default:
 		t.Error("Close 后上下文未取消")
 	}
-	if sh.cancelCalls.Load() != 1 {
-		t.Errorf("cancel 调用次数 = %d, want 1", sh.cancelCalls)
+	if n := sh.cancelCalls.Load(); n != 1 {
+		t.Errorf("cancel 调用次数 = %d, want 1", n)
 	}
 }
