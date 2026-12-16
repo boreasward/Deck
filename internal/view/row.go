@@ -57,7 +57,7 @@ func (s *Shell) renderTaskRow(n *outline.Node, depth int) {
 			}
 		})
 		// 删除行：移除该行及整个子树。
-		ui.Button("删除").Label("删除 "+n.Title).Disabled(disabled).OnClick(func() {
+		ui.Button("删除").Label("删除 " + n.Title).Disabled(disabled).OnClick(func() {
 			if err := s.DeleteOne(n.ID, base); err != nil {
 				m.message.Set(err.Error())
 			}
