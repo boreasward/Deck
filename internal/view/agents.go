@@ -151,6 +151,7 @@ func (s *Shell) agentsPanel() {
 }
 
 // agentRow 渲染一个 Agent：名称、运行时、工作目录、地址、状态与存活。
+// 等待处理时附回 Herdr 处理对话或授权的提示（交互稿）。
 func (s *Shell) agentRow(a agents.Agent, stale bool) {
 	title := a.Name
 	if stale {
@@ -163,6 +164,9 @@ func (s *Shell) agentRow(a agents.Agent, stale bool) {
 		ui.Text(a.Address)
 		ui.Text(a.StatusText)
 		ui.Text(a.LifeText)
+		if a.StatusText == "等待处理" {
+			ui.Text("请回 Herdr 处理对话或授权")
+		}
 	})
 }
 

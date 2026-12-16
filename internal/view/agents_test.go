@@ -52,6 +52,10 @@ func TestAgentsPanel(t *testing.T) {
 	if !tt.HasText("等待处理") {
 		t.Errorf("缺等待处理状态 %q", tt.Texts())
 	}
+	// 交互稿：等待处理的 Agent 附回 Herdr 处理的提示。
+	if !tt.HasText("请回 Herdr 处理对话或授权") {
+		t.Errorf("等待处理缺提示 %q", tt.Texts())
+	}
 	if !tt.HasText("已退出") {
 		t.Errorf("缺终端存活 %q", tt.Texts())
 	}
