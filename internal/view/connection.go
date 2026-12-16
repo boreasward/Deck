@@ -32,25 +32,25 @@ func (s *Shell) CheckAndSaveHC(path string) {
 	}()
 }
 
-// applyHCResult 回填一次 hc 检查结果：失败显示原因且不保存；成功保存
-// 路径并显示已连接与 Agent 数。
+// applyHCResult 回填一次 hc 检查结果：失败显示原因且不保存；成功显示
+// 已连接与 Agent 数并保存路径，保存失败时附加原因，不吞掉连接结果。
 func (s *Shell) applyHCResult(path string, snap agents.Snapshot, err error) {
 	if err != nil {
 		s.hcStatus.Set("hc 路径无效：" + err.Error())
-		return
-	}
-	if err := s.updateConfig(func(c *settings.Config) error {
-		c.HCPath = path
-		return nil
-	}); err != nil {
-		s.hcStatus.Set(fmt.Sprintf("保存 hc 路径: %v", err))
 		return
 	}
 	count := 0
 	if snap.Agents != nil {
 		count = len(snap.Agents)
 	}
-	s.hcStatus.Set(fmt.Sprintf("已连接，%d 个 Agent", count))
+	status := fmt.Sprintf("已连接，%d 个 Agent", count)
+	if err := s.updateConfig(func(c *settings.Config) error {
+		c.HCPath = path
+		return nil
+	}); err != nil {
+		status += "；未能保存：" + err.Error()
+	}
+	s.hcStatus.Set(status)
 }
 
 // HCStatus 返回 hc 连接状态文案（测试用）。

@@ -28,14 +28,15 @@ func (s *Shell) ApplyVault(path string) {
 		s.vaultStatus.Set("校验失败：" + err.Error())
 		return
 	}
+	status := "校验通过：" + abs
 	if err := s.updateConfig(func(c *settings.Config) error {
 		c.Vault = abs
 		return nil
 	}); err != nil {
-		s.vaultStatus.Set(fmt.Sprintf("保存笔记库: %v", err))
-		return
+		// 校验与切换已生效，保存失败时如实附加原因，不吞掉校验结果。
+		status += "；未能保存：" + err.Error()
 	}
-	s.vaultStatus.Set("校验通过：" + abs)
+	s.vaultStatus.Set(status)
 }
 
 // SetAuthorized 接通或撤销当前库的 Deck 写入授权。
