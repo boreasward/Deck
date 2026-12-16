@@ -57,6 +57,7 @@ func (s *Shell) toggleSelect(id int, extend bool) {
 }
 
 // visibleOrder 返回当前可见行的 ID，主列表在前、已完成区展开项在后。
+// 已折叠的分组子树不可见，不参与选择（AC-11）。
 func (s *Shell) visibleOrder() []int {
 	m := s.today
 	var order []int
@@ -67,6 +68,9 @@ func (s *Shell) visibleOrder() []int {
 	var walk func(*outline.Node)
 	walk = func(n *outline.Node) {
 		order = append(order, n.ID)
+		if len(n.Children) > 0 && s.isFolded(proj, n) {
+			return
+		}
 		for _, c := range n.Children {
 			walk(c)
 		}
@@ -92,10 +96,37 @@ func orderIndex(order []int, id int) int {
 	return 0
 }
 
-// SelectedCount 返回当前选中数量（批量条显示用）。
+// SelectedCount 返回当前选中数量（批量条显示用），只计当前可见行：
+// 折叠、刷新或重新显示后已不可见的行已退出选择（AC-11）。
 func (s *Shell) SelectedCount() int {
 	s.initSelection()
-	return len(s.today.selection.selected)
+	m := s.today
+	if len(m.selection.selected) == 0 {
+		return 0
+	}
+	s.pruneSelection()
+	return len(m.selection.selected)
+}
+
+// pruneSelection 把选择集合裁剪到当前可见行：清余锚点。
+func (s *Shell) pruneSelection() {
+	m := s.today
+	sel := m.selection
+	if len(sel.selected) == 0 {
+		return
+	}
+	visible := map[int]bool{}
+	for _, id := range s.visibleOrder() {
+		visible[id] = true
+	}
+	for id := range sel.selected {
+		if !visible[id] {
+			delete(sel.selected, id)
+		}
+	}
+	if !visible[sel.anchor] {
+		sel.anchor = 0
+	}
 }
 
 // ClearSelection 取消后清零。

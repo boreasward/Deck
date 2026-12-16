@@ -154,3 +154,87 @@ func TestSelectionModifiers(t *testing.T) {
 		t.Errorf("取消后未清零")
 	}
 }
+
+// TestSelectionPrunesInvisible 验证 AC-11：折叠、刷新后已不可见的行
+// 退出选择，批量条只计可见行。
+func TestSelectionPrunesInvisible(t *testing.T) {
+	sh, sess := newShellWithToday(t)
+	tt := ui.NewTester(sh.Body, 960, 640)
+	defer tt.Close()
+	sh.Page.Set(PageToday)
+	tt.Frame()
+	// 建分组「组」带子任务「子」，外加独立任务「丁」。
+	base, err := sess.OpenToday()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sh.submitToday(outline.Op{Type: outline.OpAdd, Kind: outline.KindGroup, Title: "组"}, base) {
+		t.Fatal("新增分组失败")
+	}
+	base, err = sess.RefreshToday()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := mustDoc(t, base)
+	var groupID int
+	for _, r := range doc.Roots {
+		if r.Title == "组" && r.Kind == outline.KindGroup {
+			groupID = r.ID
+		}
+	}
+	for _, title := range []string{"子", "丁"} {
+		op := outline.Op{Type: outline.OpAdd, Kind: outline.KindTask, Title: title}
+		if title == "子" {
+			op.ID = groupID
+		}
+		if !sh.submitToday(op, base) {
+			t.Fatalf("新增 %s 失败", title)
+		}
+		base, err = sess.RefreshToday()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	sh.refreshToday()
+	tt.Frame()
+
+	// 选中「子」「丁」。子是组内节点，用递归查找。
+	sh.ToggleSelect(mustNodeID(t, sess, "子"), false)
+	sh.ToggleSelect(mustID(t, sess, "丁"), false)
+	tt.Frame()
+	if sh.SelectedCount() != 2 {
+		t.Fatalf("预置选中 %d 项, want 2", sh.SelectedCount())
+	}
+
+	// 折叠「组」后，「子」不可见，退出选择；「丁」保留。
+	if err := tt.Click("折叠 组"); err != nil {
+		t.Fatalf("点击折叠: %v", err)
+	}
+	tt.Frame()
+	if got := sh.SelectedCount(); got != 1 {
+		t.Errorf("折叠后选中 %d 项, want 1（只余可见的丁）", got)
+	}
+	if tt.HasText("已选 2 项") {
+		t.Errorf("批量条仍计不可见行 %q", tt.Texts())
+	}
+	if !tt.HasText("已选 1 项") {
+		t.Errorf("批量条应显示 1 项 %q", tt.Texts())
+	}
+
+	// 重新展开并选中两项，外部刷新（visibleOrder 变化路径）后
+	// 同样只剩可见选中。
+	if err := tt.Click("展开 组"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	sh.ToggleSelect(mustNodeID(t, sess, "子"), false)
+	tt.Frame()
+	if sh.SelectedCount() != 2 {
+		t.Fatalf("重新选中 %d 项, want 2", sh.SelectedCount())
+	}
+	sh.refreshToday()
+	tt.Frame()
+	if got := sh.SelectedCount(); got != 2 {
+		t.Errorf("刷新后可见选中 %d 项, want 2", got)
+	}
+}

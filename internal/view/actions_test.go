@@ -3,6 +3,7 @@ package view
 import (
 	"testing"
 
+	"deck/internal/outline"
 	"deck/internal/workspace"
 	"github.com/egoist/mygo/ui"
 )
@@ -122,6 +123,35 @@ func mustID(t *testing.T, sess *workspace.Session, title string) int {
 	for _, r := range doc.Roots {
 		if r.Title == title {
 			return r.ID
+		}
+	}
+	t.Fatalf("找不到 %s", title)
+	return 0
+}
+
+// mustNodeID 递归查找标题对应的节点 ID（含子节点）。
+func mustNodeID(t *testing.T, sess *workspace.Session, title string) int {
+	t.Helper()
+	state, err := sess.RefreshToday()
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := mustDoc(t, state)
+	var walk func(n *outline.Node) int
+	walk = func(n *outline.Node) int {
+		if n.Title == title {
+			return n.ID
+		}
+		for _, c := range n.Children {
+			if id := walk(c); id != 0 {
+				return id
+			}
+		}
+		return 0
+	}
+	for _, r := range doc.Roots {
+		if id := walk(r); id != 0 {
+			return id
 		}
 	}
 	t.Fatalf("找不到 %s", title)
