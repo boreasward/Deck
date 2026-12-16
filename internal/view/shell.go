@@ -53,6 +53,8 @@ type Shell struct {
 	Page *Signal[Page]
 	// defaultText 是设置页的默认项文案。
 	defaultText *Signal[string]
+	// sqliteStatus 是设置页的数据库状态文案。
+	sqliteStatus *Signal[string]
 	// cfg 是最近一次注入的设置快照。
 	cfg settings.Config
 	// store 是设置存储；AttachStore 接入后，界面修改回写磁盘。
@@ -80,6 +82,7 @@ func NewShell(cfg settings.Config) *Shell {
 	return &Shell{
 		Page:        NewSignal(PageToday),
 		defaultText: NewSignal("未设置"),
+		sqliteStatus: NewSignal("数据库：未设置"),
 		cfg:         cfg,
 		ctx:         ctx,
 		cancel:      cancel,
@@ -140,11 +143,12 @@ func (s *Shell) todayPanel() {
 	})
 }
 
-// settingsPanel 渲染设置页：默认项文案与运行时列表；T4/T10 起逐步接通。
+// settingsPanel 渲染设置页：默认项、数据库状态与运行时列表；T10 起逐步接通。
 func (s *Shell) settingsPanel() {
 	ui.Column().Style(Pad(16), Gap(8)).Children(func() {
 		ui.Text("设置")
 		ui.Text(s.defaultText)
+		ui.Text(s.sqliteStatus)
 		e := s.runtimes
 		e.mu.Lock()
 		order := append([]string(nil), e.order...)
