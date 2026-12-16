@@ -20,11 +20,16 @@ type todayModel struct {
 	draft                  *workspace.TodayState
 	row                    *rowDraft
 	inputElement           ui.Element
+	// loading 防止 loadToday 重入；rendering 防止重绘期间再触发重绘。
+	loading, rendering bool
+	prefs              *workspace.Preferences
+	completedExpanded  *ui.Signal[bool]
+	completedShown     int
 }
 
 func (s *Shell) AttachSession(session *workspace.Session) {
 	s.session = session
-	s.today = &todayModel{input: NewSignal(""), message: NewSignal(""), reason: NewSignal(""), group: NewSignal(false), generation: NewSignal(0)}
+	s.today = &todayModel{input: NewSignal(""), message: NewSignal(""), reason: NewSignal(""), group: NewSignal(false), generation: NewSignal(0), completedExpanded: NewSignal(false)}
 }
 
 func (s *Shell) loadToday(initialize bool) {
@@ -52,6 +57,15 @@ func (s *Shell) loadToday(initialize bool) {
 	if m.state.Scope != state.Scope {
 		m.reset()
 		m.message.Set("")
+		// 按库按日装载折叠偏好；跨日不继承已完成区展开状态。
+		m.completedShown = 0
+		if prefs, err := workspace.LoadPreferences(state.Scope.VaultPath, state.Scope.Day); err == nil {
+			m.prefs = prefs
+			m.completedExpanded.Set(prefs.CompletedExpanded())
+		} else {
+			m.prefs = nil
+			m.completedExpanded.Set(false)
+		}
 	}
 	changed := m.doc == nil || m.state.Scope != state.Scope || !m.state.Today.Same(state.Today) || !m.state.Yesterday.Same(state.Yesterday) || m.state.ReadOnly != state.ReadOnly
 	m.state = state
@@ -69,7 +83,10 @@ func (s *Shell) loadToday(initialize bool) {
 		reason = "今天的日记缺少任务小节"
 	}
 	m.reason.Set(reason)
-	m.redraw()
+	m.loading = false
+	if !m.rendering {
+		m.redraw()
+	}
 }
 
 func (m *todayModel) reset() {
@@ -79,6 +96,9 @@ func (m *todayModel) reset() {
 	m.row = nil
 }
 func (m *todayModel) redraw() { m.generation.Update(func(v int) int { return v + 1 }) }
+
+// refreshToday 显式重载 Today 快照（测试与外部保存通知使用）。
+func (s *Shell) refreshToday() { s.loadToday(false) }
 
 func (s *Shell) submitToday(op outline.Op, base workspace.TodayState) bool {
 	op.Version = base.Today.Digest
@@ -155,13 +175,21 @@ func (s *Shell) todayPanel() {
 		ui.Text(m.message)
 		ui.ScrollView().Style(style.Grow(1), style.MinHeight(0), style.Width(style.Fill)).Children(func() {
 			ui.Dynamic(func() {
+				m.rendering = true
+				defer func() { m.rendering = false }()
 				m.generation.Get()
 				if m.doc == nil {
 					return
 				}
+				proj := outline.Project(m.doc)
 				for _, n := range m.doc.Roots {
+					count := proj.Progress[n.ID]
+					if n.State == outline.CheckChecked && (count.Total == 0 || count.Done == count.Total) {
+						continue // 已完成根移入已完成区
+					}
 					s.renderTodayTree(n, 0)
 				}
+				completedPage(s)
 			})
 		})
 	})

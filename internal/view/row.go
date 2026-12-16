@@ -30,7 +30,13 @@ func (s *Shell) renderTaskRow(n *outline.Node, depth int) {
 		if n.Kind == outline.KindTask {
 			checked := NewSignal(n.State == outline.CheckChecked)
 			ui.Checkbox(checked, "完成 "+n.Title).Disabled(disabled)
+			// Watch 的首次 apply 以零值 prev 运行，不是用户点击；跳过首帧。
+			first := true
 			ui.Watch(func() bool { return checked.Get() }, func(value, prev bool) {
+				if first {
+					first = false
+					return
+				}
 				if value == prev || disabled() {
 					return
 				}
