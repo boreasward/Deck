@@ -220,6 +220,8 @@ func (s *Shell) todayPanel() {
 		})
 		ui.Text(m.reason)
 		ui.Text(m.message)
+		// 迁移卡片与未决批次横幅。
+		migrationUI(s)
 		// 批量条：有选中时显示选中数与批量动作。
 		ui.Dynamic(func() {
 			m.generation.Get()

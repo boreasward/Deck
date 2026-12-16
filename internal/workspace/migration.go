@@ -174,12 +174,65 @@ func firstIssue(doc *outline.Document) *outline.Issue {
 	return &doc.Issues[0]
 }
 
-// poisonTransfer 注入：让下一次迁移在第一步写入后中断（测试用）。
+// PendingBatches 返回当前库的未决迁移批次。
+func (s *Session) PendingBatches() ([]journal.Recovery, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.root == nil {
+		return nil, errors.New("尚未选择笔记库")
+	}
+	return s.root.Inspect()
+}
+
+// ResumeBatch 在用户确认后恢复一个未决批次。
+func (s *Session) ResumeBatch(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.root == nil {
+		return errors.New("尚未选择笔记库")
+	}
+	guard := journal.Guard{Authorized: s.Authorized, VaultID: s.root.VaultID, BatchID: id, Now: s.Now}
+	if err := s.root.Resume(id, guard); err != nil {
+		return err
+	}
+	s.epoch++
+	s.undo = nil
+	return nil
+}
+
+// BatchBackupPath 返回批次的备份目录路径（界面显示用）。
+func (s *Session) BatchBackupPath(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.root == nil {
+		return ""
+	}
+	return s.root.BackupPath(id)
+}
+
+// poisonTransfer 注入：让下一次迁移在写完今天后中断（测试用）。
+// 只拦截 after-today 检查点，备份阶段的检查点放行，保证未决批次已落盘。
 func (s *Session) poisonTransfer() {
 	if s.root != nil {
 		s.root.SetTransferHook(func(step string) error {
-			return errors.New("模拟中断")
+			if step == "after-today" {
+				return errors.New("模拟中断")
+			}
+			return nil
 		})
+	}
+}
+
+// VaultPath 返回当前库路径；未选库返回空串。
+func (s *Session) VaultPath() string { return s.rootPath() }
+
+// PoisonTransfer 注入迁移中断（测试用）。
+func (s *Session) PoisonTransfer() { s.poisonTransfer() }
+
+// ClearTransferHook 清除迁移注入钩子（测试用）。
+func (s *Session) ClearTransferHook() {
+	if s.root != nil {
+		s.root.SetTransferHook(nil)
 	}
 }
 

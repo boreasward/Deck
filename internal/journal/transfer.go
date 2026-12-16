@@ -42,7 +42,27 @@ func (r *Root) Move(a, b Snapshot, pair outline.Pair, guard Guard) error {
 		g := guard
 		g.BatchID = m.ID
 		g.Now = guard.nowOr(r.now)
-		return r.applyBatch(m, a, b, pair, g)
+		if err := r.applyBatch(m, a, b, pair, g); err != nil {
+			return err
+		}
+		// 两篇都写完并核对：结案，删除未决记录。lock 已指向备份根目录。
+		a2, err := r.Read(m.Today)
+		if err != nil {
+			return err
+		}
+		b2, err := r.Read(m.Yesterday)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(a2.Raw, pair.Today) || !bytes.Equal(b2.Raw, pair.Yesterday) {
+			return errors.New("迁移后内容与预期不符，批次保持未决")
+		}
+		batch, err := walkDirs(lock, m.ID, false)
+		if err != nil {
+			return err
+		}
+		defer batch.Close()
+		return unixRemoveAll(batch, "manifest.json")
 	})
 }
 
