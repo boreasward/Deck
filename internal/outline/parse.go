@@ -4,9 +4,11 @@ package outline
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"fmt"
 	"regexp"
 	"strings"
+	"unicode"
 )
 
 // Kind 区分节点种类。
@@ -55,24 +57,29 @@ type Issue struct {
 
 // Node 是任务小节里的一个列表项。Start/End 覆盖整个子树。
 type Node struct {
-	ID       int    // 快照内编号，从 1 开始按文档序分配
-	Parent   int    // 父编号，根为 0
-	Kind     Kind   // 分组或任务
-	Title    string // 标题（去除复选框与首尾空白）
-	State    CheckState
-	Indent   string // 原文缩进（Tab 原样保留）
-	Marker   string // 列表标记：- * +
-	Line     int    // 1-based 行号
-	Start    int    // 子树起始字节
-	End      int    // 子树结束字节
-	Parts    []Span // 直接附属片段（说明、链接、代码块）
-	Children []*Node
-	Ordinal  int // 同级同类序号，从 1 开始
+	ID            int    // 快照内编号，从 1 开始按文档序分配
+	Parent        int    // 父编号，根为 0
+	Kind          Kind   // 分组或任务
+	Title         string // 标题（去除复选框与首尾空白）
+	State         CheckState
+	Indent        string // 原文缩进（Tab 原样保留）
+	Marker        string // 列表标记：- * +
+	Line          int    // 1-based 行号
+	Start         int    // 子树起始字节
+	End           int    // 子树结束字节
+	Parts         []Span // 直接附属片段（说明、链接、代码块）
+	TitleSpan     Span   // 去除首尾空白的标题范围
+	CheckSpan     Span   // 复选状态字符范围，分组为空
+	Column        int
+	ContentColumn int
+	Children      []*Node
+	Ordinal       int // 同级同类序号，从 1 开始
 }
 
 // Document 是解析结果：完整原文、任务小节范围、树与问题。
 type Document struct {
 	Raw        []byte
+	Version    [32]byte
 	EOL        string
 	HasSection bool
 	Section    Span
@@ -287,6 +294,7 @@ func commentAtEnd(text string, open *openComment, lineNum int) *openComment {
 type listInfo struct {
 	marker        string
 	body          string
+	space         string
 	contentColumn int
 }
 
@@ -330,94 +338,93 @@ func (bs *blockScanner) next() (block, error, bool) {
 		}
 	}
 
-	for bs.index < len(bs.lines) {
-		first := bs.lines[bs.index]
-		text, ln, indent := first.text, first, first.indent
-		column := indentationColumn(indent, 0)
-		sectionColumn := bs.sectionCol(column)
-		if sectionColumn >= 0 {
-			bs.outsideListColumns = bs.outsideListColumns[:0]
-		} else if text != "" {
-			for len(bs.outsideListColumns) > 0 && bs.outsideListColumns[len(bs.outsideListColumns)-1] > column {
-				bs.outsideListColumns = bs.outsideListColumns[:len(bs.outsideListColumns)-1]
-			}
+	if bs.index >= len(bs.lines) {
+		return block{}, nil, false
+	}
+	first := bs.lines[bs.index]
+	text, ln, indent := first.text, first, first.indent
+	column := indentationColumn(indent, 0)
+	sectionColumn := bs.sectionCol(column)
+	if sectionColumn >= 0 {
+		bs.outsideListColumns = bs.outsideListColumns[:0]
+	} else if text != "" {
+		for len(bs.outsideListColumns) > 0 && bs.outsideListColumns[len(bs.outsideListColumns)-1] > column {
+			bs.outsideListColumns = bs.outsideListColumns[:len(bs.outsideListColumns)-1]
 		}
-		contentColumn := 0
-		if sectionColumn >= 0 {
-			contentColumn = sectionColumn
-		} else if len(bs.outsideListColumns) > 0 {
-			contentColumn = bs.outsideListColumns[len(bs.outsideListColumns)-1]
-		}
+	}
+	contentColumn := 0
+	if sectionColumn >= 0 {
+		contentColumn = sectionColumn
+	} else if len(bs.outsideListColumns) > 0 {
+		contentColumn = bs.outsideListColumns[len(bs.outsideListColumns)-1]
+	}
 
-		if strings.HasPrefix(text, ">") || (text != "" && column >= contentColumn+4) {
-			bs.paragraph = false
-			blk := block{ln: ln, column: column, start: first.start, end: first.end, firstEnd: first.end, opaque: true}
-			bs.index++
-			return blk, nil, true
-		}
-
-		markerEnd := 0
-		var list *listInfo
-		if m := listMarkerRe.FindStringSubmatch(text); m != nil {
-			markerEnd = column + len(m[1])
-			list = &listInfo{marker: m[1], body: m[3], contentColumn: indentationColumn(m[2], markerEnd)}
-		}
-		if list != nil && list.body != "" && list.contentColumn > markerEnd+4 {
-			bs.paragraph = false
-			blk := block{ln: ln, column: column, start: first.start, end: first.end, firstEnd: first.end, opaque: true, list: list}
-			bs.index++
-			return blk, nil, true
-		}
-
-		listFence := ""
-		if list != nil {
-			listFence = fenceOpen(list.body)
-		}
-		fence := listFence
-		if fence == "" {
-			fence = fenceOpen(text)
-		}
-		if fence != "" {
-			fenceContent := contentColumn
-			if listFence != "" {
-				fenceContent = list.contentColumn
-			}
-			closing, err := fenceEnd(bs.lines, bs.index, fence, fenceContent)
-			if err != nil {
-				return block{}, err, false
-			}
-			bs.paragraph = false
-			blk := block{ln: ln, column: column, start: first.start, end: bs.lines[closing].end, firstEnd: first.end, opaque: true, list: list}
-			bs.index = closing + 1
-			return blk, nil, true
-		}
-
-		opaque := strings.HasPrefix(text, "<!--") || strings.HasPrefix(text, "%%")
-		comment := commentAtEnd(text, nil, ln.num)
-		for comment != nil {
-			bs.index++
-			if bs.index == len(bs.lines) {
-				return block{}, boundaryError(comment.line, "注释未闭合"), false
-			}
-			comment = commentAtEnd(bs.lines[bs.index].text, comment, bs.lines[bs.index].num)
-		}
-
-		paragraphLive := bs.paragraph && bs.paragraphDepth <= len(bs.outsideListColumns)
-		startsList := false
-		if list != nil {
-			startsList = sectionColumn >= 0 || len(list.marker) == 1 || orderedOneRe.MatchString(list.marker) || !paragraphLive
-		}
-		separator := !opaque && thematicBreakRe.MatchString(text)
-		if sectionColumn < 0 && startsList && !opaque && !separator {
-			bs.outsideListColumns = append(bs.outsideListColumns, list.contentColumn)
-		}
-		bs.paragraph = !opaque && text != "" && !startsList && !headingRe.MatchString(text) && !separator
-		bs.paragraphDepth = len(bs.outsideListColumns)
-		blk := block{ln: ln, column: column, start: first.start, end: bs.lines[bs.index].end, firstEnd: first.end, opaque: opaque, list: list}
+	if strings.HasPrefix(text, ">") || (text != "" && column >= contentColumn+4) {
+		bs.paragraph = false
+		blk := block{ln: ln, column: column, start: first.start, end: first.end, firstEnd: first.end, opaque: true}
 		bs.index++
 		return blk, nil, true
 	}
-	return block{}, nil, false
+
+	markerEnd := 0
+	var list *listInfo
+	if m := listMarkerRe.FindStringSubmatch(text); m != nil {
+		markerEnd = column + len(m[1])
+		list = &listInfo{marker: m[1], body: m[3], space: m[2], contentColumn: indentationColumn(m[2], markerEnd)}
+	}
+	if list != nil && list.body != "" && list.contentColumn > markerEnd+4 {
+		bs.paragraph = false
+		blk := block{ln: ln, column: column, start: first.start, end: first.end, firstEnd: first.end, opaque: true, list: list}
+		bs.index++
+		return blk, nil, true
+	}
+
+	listFence := ""
+	if list != nil {
+		listFence = fenceOpen(list.body)
+	}
+	fence := listFence
+	if fence == "" {
+		fence = fenceOpen(text)
+	}
+	if fence != "" {
+		fenceContent := contentColumn
+		if listFence != "" {
+			fenceContent = list.contentColumn
+		}
+		closing, err := fenceEnd(bs.lines, bs.index, fence, fenceContent)
+		if err != nil {
+			return block{}, err, false
+		}
+		bs.paragraph = false
+		blk := block{ln: ln, column: column, start: first.start, end: bs.lines[closing].end, firstEnd: first.end, opaque: true, list: list}
+		bs.index = closing + 1
+		return blk, nil, true
+	}
+
+	opaque := strings.HasPrefix(text, "<!--") || strings.HasPrefix(text, "%%")
+	comment := commentAtEnd(text, nil, ln.num)
+	for comment != nil {
+		bs.index++
+		if bs.index == len(bs.lines) {
+			return block{}, boundaryError(comment.line, "注释未闭合"), false
+		}
+		comment = commentAtEnd(bs.lines[bs.index].text, comment, bs.lines[bs.index].num)
+	}
+	paragraphLive := bs.paragraph && bs.paragraphDepth <= len(bs.outsideListColumns)
+	startsList := false
+	if list != nil {
+		startsList = sectionColumn >= 0 || len(list.marker) == 1 || orderedOneRe.MatchString(list.marker) || !paragraphLive
+	}
+	separator := !opaque && thematicBreakRe.MatchString(text)
+	if sectionColumn < 0 && startsList && !opaque && !separator {
+		bs.outsideListColumns = append(bs.outsideListColumns, list.contentColumn)
+	}
+	bs.paragraph = !opaque && text != "" && !startsList && !headingRe.MatchString(text) && !separator
+	bs.paragraphDepth = len(bs.outsideListColumns)
+	blk := block{ln: ln, column: column, start: first.start, end: bs.lines[bs.index].end, firstEnd: first.end, opaque: opaque, list: list}
+	bs.index++
+	return blk, nil, true
 }
 
 // stackEntry 是建树时栈里的一层。
@@ -449,7 +456,7 @@ func addPart(n *Node, start, end int) {
 // 重复标题、未闭合块与越界围栏返回错误并指出行号；未知复选状态等局部
 // 问题记入 Issues，保留子树。
 func Parse(raw []byte) (*Document, error) {
-	doc := &Document{Raw: append([]byte(nil), raw...)}
+	doc := &Document{Raw: bytes.Clone(raw), Version: sha256.Sum256(raw)}
 	if m := eolRe.Find(raw); m != nil {
 		doc.EOL = string(m)
 	} else {
@@ -546,7 +553,12 @@ func Parse(raw []byte) (*Document, error) {
 			var kind Kind
 			var state CheckState
 			var title string
+			bodyStart := start + len(indent) + len(marker) + len(list.space)
+			titleStart := bodyStart
+			var checkSpan Span
 			if m := checkboxRe.FindStringSubmatch(body); m != nil {
+				checkSpan = Span{Start: bodyStart + 1, End: bodyStart + 1 + len(m[1])}
+				titleStart += len(body) - len(m[3])
 				kind = KindTask
 				switch m[1] {
 				case "x", "X":
@@ -562,6 +574,8 @@ func Parse(raw []byte) (*Document, error) {
 				kind = KindGroup
 				title = strings.TrimSpace(body)
 			}
+			titleBytes := string(raw[titleStart : bodyStart+len(body)])
+			titleStart += len(titleBytes) - len(strings.TrimLeftFunc(titleBytes, unicode.IsSpace))
 			if title == "" {
 				doc.Issues = append(doc.Issues, Issue{Line: lineNum, Reason: "列表项缺少名称"})
 			}
@@ -577,6 +591,8 @@ func Parse(raw []byte) (*Document, error) {
 				ID: nextID, Kind: kind, Title: title, State: state,
 				Indent: indent, Marker: marker, Line: lineNum,
 				Start: start, End: end, Ordinal: ordinal,
+				TitleSpan: Span{Start: titleStart, End: titleStart + len(title)}, CheckSpan: checkSpan,
+				Column: column, ContentColumn: contentColumn,
 			}
 			if owner != nil {
 				item.Parent = owner.item.ID
