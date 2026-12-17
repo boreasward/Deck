@@ -27,6 +27,16 @@ Deck 从 `PATH` 和常用安装目录（含 `~/.local/bin`、`/opt/homebrew/bin`
 
 连接后主动停服，Deck 会把旧名单标为非实时并只读重连。需要再次启动时，在「设置 → Herdr」点「重新启动」。也可手动指定 `hc` 或恢复自动发现。退出 Deck 会取消查询和重试，Herdr 和已有终端继续运行。
 
+## 本地部署
+
+在 macOS 上先退出 Deck，在仓库根目录使用项目技能。Claude Code 输入 `/deploy-local`，Pi 输入 `/skill:deploy-local`。如果 Pi 已在运行，可用 `/reload` 重新加载项目技能。两个入口共用同一条命令，也可以在终端直接执行。
+
+```sh
+python3 -I scripts/deploy_local.py
+```
+
+需要 Python 3、Go、Node.js 和 npm。缺少 `frontend/node_modules` 时脚本按锁文件安装依赖。脚本从当前工作区构建 MyGo 正式包，验签后安装到 `/Applications/我的应用/Deck.app`。首次部署会创建目录，更新时原子替换整个应用包，安装后校验失败会尝试回滚。若 Deck 正在运行、目标是符号链接或已有应用身份或签名校验失败，脚本会停止。部署不会启动 Deck 或更改 `~/.desk`。
+
 ## 开发
 
 ```sh
