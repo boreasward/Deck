@@ -200,7 +200,7 @@ func checkHeader(path string) error {
 	return nil
 }
 
-func quickCheck(ctx context.Context, db *sql.DB, path string) error {
+func quickCheck(ctx context.Context, db queryer, path string) error {
 	rows, err := db.QueryContext(ctx, "PRAGMA quick_check")
 	if err != nil {
 		return classifyDBError(path, err)
@@ -239,10 +239,17 @@ func inspectReadOnly(ctx context.Context, path string) (dbState, error) {
 		return 0, err
 	}
 	defer db.Close()
-	if err := quickCheck(ctx, db, path); err != nil {
+	// 另一连接可能正在初始化空库。用同一快照读取文件标识、版本和表结构，
+	// 避免把提交前的空库标识与提交后的 Deck 表混在一起。
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, classifyDBError(path, err)
+	}
+	defer tx.Rollback()
+	if err := quickCheck(ctx, tx, path); err != nil {
 		return 0, err
 	}
-	return classify(ctx, db, path)
+	return classify(ctx, tx, path)
 }
 
 func userObjects(ctx context.Context, q queryer) ([]string, error) {
