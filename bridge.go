@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 
 	"deck/internal/agents"
 	"deck/internal/journal"
+	"deck/internal/localdb"
 	"deck/internal/outline"
 	"deck/internal/probe"
 	"deck/internal/settings"
@@ -33,44 +35,47 @@ type Deck struct {
 	lastDay           string
 	cache             Frame
 	hcEpoch           uint64
+	hcQueries         context.Context
+	cancelQueries     context.CancelFunc
 	ctx               context.Context
 	cancel            context.CancelFunc
 	report            func(string)
+	legacyDir         string
+	host              probe.Host
+	auto              bool
+	workers           sync.WaitGroup
+	vaultMu           sync.Mutex
+	notifySettings    func()
+	storage           preferenceStore
+	catalogs          map[string]discovery
+	hcPath            string
+	hcCancel          context.CancelFunc
+	hcStarting        bool
+	hcError           string
+	hcRequest         uint64
 }
-
-func newDeck(dir string) *Deck {
-	b := &Deck{dir: dir, session: workspace.NewSession()}
-	b.ctx, b.cancel = context.WithCancel(context.Background())
-	if dir == "" {
-		b.startup = errors.New("无法定位设置目录")
-		return b
-	}
-	b.store, b.startup = settings.Open(dir)
-	if b.startup == nil {
-		if root := b.store.Get().Vault; root != "" {
-			b.vaultErr = b.session.Switch(root)
-		}
-	}
-	return b
-}
-func (b *Deck) close() { b.cancel(); b.mu.Lock(); defer b.mu.Unlock(); b.session.Close() }
 
 type Config struct {
-	Vault      string             `json:"vaultPath"`
-	HCPath     string             `json:"hcPath"`
-	SQLite     string             `json:"sqlitePath"`
-	Authorized bool               `json:"authorized"`
-	DefaultID  string             `json:"defaultID"`
-	Runtimes   []settings.Runtime `json:"runtimes"`
+	DatabaseError string             `json:"databaseError"`
+	HCManual      bool               `json:"hcManual"`
+	Discovered    []RuntimeInfo      `json:"discovered"`
+	Vault         string             `json:"vaultPath"`
+	HCPath        string             `json:"hcPath"`
+	SQLite        string             `json:"sqlitePath"`
+	Authorized    bool               `json:"authorized"`
+	DefaultID     string             `json:"defaultID"`
+	Runtimes      []settings.Runtime `json:"runtimes"`
 }
 type Change struct {
-	Type      string             `json:"type"`
-	Vault     string             `json:"vault,omitempty"`
-	Value     bool               `json:"value,omitempty"`
-	Key       string             `json:"key,omitempty"`
-	Path      string             `json:"path,omitempty"`
-	Runtimes  []settings.Runtime `json:"runtimes,omitempty"`
-	DefaultID string             `json:"defaultID,omitempty"`
+	RuntimeKey string             `json:"runtimeKey,omitempty"`
+	Override   string             `json:"override,omitempty"`
+	Type       string             `json:"type"`
+	Vault      string             `json:"vault,omitempty"`
+	Value      bool               `json:"value,omitempty"`
+	Key        string             `json:"key,omitempty"`
+	Path       string             `json:"path,omitempty"`
+	Runtimes   []settings.Runtime `json:"runtimes,omitempty"`
+	DefaultID  string             `json:"defaultID,omitempty"`
 }
 
 func (b *Deck) config() Config {
@@ -79,7 +84,7 @@ func (b *Deck) config() Config {
 	if c.Runtimes == nil {
 		c.Runtimes = []settings.Runtime{}
 	}
-	return Config{c.Vault, c.HCPath, c.SQLite, allow, c.Default, c.Runtimes}
+	return Config{Vault: c.Vault, HCPath: b.effectiveHC(c.HCPath), HCManual: c.HCPath != "", SQLite: localdb.Path(b.dir), DatabaseError: b.storage.problem(), Authorized: allow, DefaultID: c.Default, Runtimes: c.Runtimes, Discovered: b.runtimeInfo(c)}
 }
 func (b *Deck) Settings() (Config, error) {
 	b.mu.Lock()
@@ -90,7 +95,7 @@ func (b *Deck) Settings() (Config, error) {
 	return b.config(), nil
 }
 func (b *Deck) Choose(key string) (string, error) {
-	title, ok := map[string]string{"vaultPath": "选择笔记库", "hcPath": "选择 hc", "sqlitePath": "选择 SQLite 文件", "executable": "选择可执行文件"}[key]
+	title, ok := map[string]string{"vaultPath": "选择笔记库", "hcPath": "选择 hc", "executable": "选择可执行文件"}[key]
 	if !ok {
 		return "", errors.New("未知路径类型")
 	}
@@ -119,7 +124,10 @@ func (b *Deck) Check(key, path string) (string, error) {
 		}
 		return cfg.Dir + " · YYYY-MM-DD · " + cfg.TemplateFile(), nil
 	case "hcPath":
-		s, err := agents.New(path).Snapshot(ctx)
+		s, err := b.hcSnapshot(ctx, path)
+		if agents.IsSocketNotRunning(err) {
+			return "hc 路径有效，服务未运行。保存后会尝试启动。", nil
+		}
 		if ctx.Err() != nil {
 			err = ctx.Err()
 		}
@@ -128,33 +136,27 @@ func (b *Deck) Check(key, path string) (string, error) {
 		}
 		return fmt.Sprintf("已连接 · %d 个 Agent", len(s.Agents)), nil
 	case "executable":
-		v, err := probe.CheckProgram(ctx, path)
+		v, err := b.host.Version(ctx, path)
 		if err != nil {
 			return "", err
 		}
 		return v.Path + " · " + v.Version, nil
-	case "sqlitePath":
-		if err := probe.CheckSQLite(ctx, path, true); err != nil {
-			return "", err
-		}
-		return "可读写", nil
 	default:
 		return "", errors.New("未知路径类型")
 	}
 }
 func (b *Deck) Save(c Change) (Config, error) {
+	if c.Type == "path" && c.Key == "vaultPath" {
+		return b.switchVault(c.Path)
+	}
 	if c.Type == "path" {
-		if c.Key != "vaultPath" && c.Key != "hcPath" && c.Key != "sqlitePath" {
+		if c.Key != "hcPath" {
 			return Config{}, errors.New("未知路径")
 		}
-		if c.Key == "sqlitePath" {
-			if !filepath.IsAbs(c.Path) {
-				return Config{}, errors.New("请使用绝对路径")
-			}
-			if err := probe.CheckSQLite(b.ctx, c.Path, false); err != nil {
-				return Config{}, err
-			}
-		} else if _, err := b.Check(c.Key, c.Path); err != nil {
+		if !filepath.IsAbs(c.Path) {
+			return Config{}, errors.New("请使用绝对路径")
+		}
+		if _, err := b.host.Resolve("hc", c.Path); err != nil {
 			return Config{}, err
 		}
 	}
@@ -167,7 +169,6 @@ func (b *Deck) Save(c Change) (Config, error) {
 		return Config{}, err
 	}
 	cfg := b.store.Get()
-	var candidate *workspace.Session
 	switch c.Type {
 	case "authorize":
 		path, _ := b.session.Vault()
@@ -182,41 +183,63 @@ func (b *Deck) Save(c Change) (Config, error) {
 		b.generation++
 		return b.config(), nil
 	case "path":
-		switch c.Key {
-		case "vaultPath":
-			candidate = workspace.NewSession()
-			if err := candidate.Switch(c.Path); err != nil {
-				return Config{}, err
-			}
-			cfg.Vault = filepath.Clean(c.Path)
-		case "hcPath":
-			cfg.HCPath = c.Path
-		case "sqlitePath":
-			cfg.SQLite = c.Path
-		}
-	case "runtimes":
-		cfg.Runtimes = c.Runtimes
-		cfg.Default = c.DefaultID
+		cfg.HCPath = c.Path
+	case "autoHC":
+		cfg.HCPath = ""
 	default:
-		return Config{}, errors.New("未知设置操作")
+		if err := b.changeRuntime(&cfg, c); err != nil {
+			return Config{}, err
+		}
 	}
 	if err := b.store.Replace(cfg); err != nil {
-		if candidate != nil {
-			candidate.Close()
-		}
 		return Config{}, err
 	}
-	if candidate != nil {
-		b.session.Close()
-		b.session = candidate
-		b.generation++
-		b.lastDay = ""
-		b.vaultErr = nil
+	if c.Type == "path" || c.Type == "autoHC" {
+		b.resetHCLocked()
+		if b.auto {
+			b.ensureHCLocked()
+		}
 	}
-	if c.Type == "path" && c.Key == "hcPath" {
-		b.hcEpoch++
-		b.cache = Frame{}
+	return b.config(), nil
+}
+
+func (b *Deck) switchVault(path string) (Config, error) {
+	if !filepath.IsAbs(path) {
+		return Config{}, errors.New("请使用绝对路径")
 	}
+	b.vaultMu.Lock()
+	defer b.vaultMu.Unlock()
+	b.mu.Lock()
+	old := b.session
+	startup := b.startup
+	b.mu.Unlock()
+	if startup != nil {
+		return Config{}, startup
+	}
+	candidate, err := old.Candidate(path)
+	if err != nil {
+		return Config{}, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.ctx.Err(); err != nil {
+		candidate.Close()
+		return Config{}, err
+	}
+	id, _ := candidate.VaultIdentity()
+	if current, ok := b.session.VaultIdentity(); ok && current == id {
+		candidate.Close()
+		return b.config(), nil
+	}
+	if err := b.store.Update(func(cfg *settings.Config) error { cfg.Vault = id.Path; return nil }); err != nil {
+		candidate.Close()
+		return Config{}, err
+	}
+	b.session.Close()
+	b.session = candidate
+	b.generation++
+	b.lastDay = ""
+	b.vaultErr = nil
 	return b.config(), nil
 }
 
@@ -243,7 +266,14 @@ func (b *Deck) Agents() Frame {
 		empty.Error = b.startup.Error()
 		return empty
 	}
-	path, epoch := b.store.Get().HCPath, b.hcEpoch
+	path, epoch := b.effectiveHC(b.store.Get().HCPath), b.hcEpoch
+	b.hcRequest++
+	request := b.hcRequest
+	queries := b.hcQueries
+	reason := b.hcError
+	if reason != "" {
+		empty.Error = reason
+	}
 	b.mu.Unlock()
 	if path == "" {
 		return empty
@@ -252,12 +282,12 @@ func (b *Deck) Agents() Frame {
 		empty.Error = "hc 路径必须为绝对路径"
 		return empty
 	}
-	ctx, cancel := context.WithTimeout(b.ctx, 1500*time.Millisecond)
+	ctx, cancel := context.WithTimeout(queries, 1500*time.Millisecond)
 	defer cancel()
-	snapshot, err := agents.New(path).Snapshot(ctx)
+	snapshot, err := b.hcSnapshot(ctx, path)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if epoch != b.hcEpoch {
+	if epoch != b.hcEpoch || request != b.hcRequest {
 		return empty
 	}
 	if err != nil {
@@ -266,6 +296,9 @@ func (b *Deck) Agents() Frame {
 		}
 		f := b.cache
 		f.Error = agents.Describe(err)
+		if reason != "" && reason != f.Error {
+			f.Error = reason + " · " + f.Error
+		}
 		f.Agents = append([]AgentRow{}, f.Agents...)
 		for i := range f.Agents {
 			f.Agents[i].Stale = true
@@ -276,6 +309,7 @@ func (b *Deck) Agents() Frame {
 	for _, a := range snapshot.Agents {
 		f.Agents = append(f.Agents, AgentRow{a.Name, a.Address, a.Cwd, a.Runtime, a.StatusText, a.LifeText, false})
 	}
+	b.hcError = ""
 	b.cache = f
 	return f
 }
@@ -304,27 +338,28 @@ type RecoveryView struct {
 	Files  []Comparison `json:"files"`
 }
 type Day struct {
-	Scope          string        `json:"scope"`
-	Version        string        `json:"version"`
-	TodayVersion   string        `json:"todayVersion"`
-	MigrationError string        `json:"migrationError,omitempty"`
-	Date           string        `json:"date"`
-	Yesterday      string        `json:"yesterday"`
-	Vault          string        `json:"vault"`
-	ReadOnly       string        `json:"readOnly"`
-	Rows           []TaskRow     `json:"rows"`
-	Candidates     []string      `json:"candidates"`
-	Folded         []string      `json:"folded"`
-	Expanded       bool          `json:"expanded"`
-	Undo           *UndoInfo     `json:"undo,omitempty"`
-	Recovery       *RecoveryView `json:"recovery,omitempty"`
+	Scope             string        `json:"scope"`
+	Version           string        `json:"version"`
+	TodayVersion      string        `json:"todayVersion"`
+	MigrationError    string        `json:"migrationError,omitempty"`
+	PreferenceWarning string        `json:"preferenceWarning,omitempty"`
+	Date              string        `json:"date"`
+	Yesterday         string        `json:"yesterday"`
+	Vault             string        `json:"vault"`
+	ReadOnly          string        `json:"readOnly"`
+	Rows              []TaskRow     `json:"rows"`
+	Candidates        []string      `json:"candidates"`
+	Folded            []string      `json:"folded"`
+	Expanded          bool          `json:"expanded"`
+	Undo              *UndoInfo     `json:"undo,omitempty"`
+	Recovery          *RecoveryView `json:"recovery,omitempty"`
 }
 type snapshot struct {
 	day     Day
 	base    workspace.TodayState
 	doc     *outline.Document
 	ids     map[string]int
-	prefs   *workspace.Preferences
+	prefs   localdb.Prefs
 	pending *journal.Recovery
 }
 
@@ -369,13 +404,13 @@ func (b *Deck) snapshot(init bool) (snapshot, error) {
 	// 仅用于判断今日草稿是否过期。提交仍校验包含两篇日记和未决批次的 Version。
 	d.TodayVersion = fmt.Sprintf("%x", h.Sum(nil))
 	hashFile(y)
-	s.prefs, err = workspace.DesktopPreferences(b.dir, d.Vault, d.Date)
-	if err != nil {
-		return s, err
+	s.prefs = b.readPrefs(d.Vault, d.Date)
+	if malformedPreference(b.storage.days[keyFor(d.Vault, d.Date)].err) {
+		d.PreferenceWarning = "当天的偏好记录损坏。下次更改偏好时会保存新记录，日记内容不受影响。"
 	}
-	d.Folded = append(d.Folded, s.prefs.Folded()...)
-	d.Expanded = s.prefs.CompletedExpanded()
-	fmt.Fprint(h, s.prefs.Ignored(d.Date))
+	d.Folded = append(d.Folded, s.prefs.Folded...)
+	d.Expanded = s.prefs.Expanded
+	fmt.Fprint(h, s.prefs.Ignored)
 	// 解析错误只能阻止普通编辑，不能遮住未决记录或阻止人工结案。
 	s.doc, err = outline.Parse(a.Raw)
 	if err != nil {
@@ -411,7 +446,7 @@ func (b *Deck) snapshot(init bool) (snapshot, error) {
 			view.Files = append(view.Files, compareJournal(rec.Original[i], rec.Expected[i], current, filepath.Join(b.session.BatchBackupPath(m.ID), name)))
 		}
 		d.Recovery = view
-	} else if y.Exists && !s.prefs.Ignored(a.Day) {
+	} else if y.Exists && !s.prefs.Ignored {
 		// 原文已读到，语法问题只影响候选清单，不能丢掉今天的快照或人工结案回执。
 		yd, parseErr := outline.Parse(y.Raw)
 		switch {
@@ -510,7 +545,15 @@ func (b *Deck) Preferences(scope string, folded []string, expanded bool) error {
 	if s.day.Scope != scope {
 		return workspace.ErrConflict
 	}
-	return s.prefs.Store(folded, expanded, s.prefs.Ignored(s.day.Date))
+	var patch localdb.Patch
+	if !slices.Equal(folded, s.prefs.Folded) {
+		patch.Folded = &folded
+	}
+	if expanded != s.prefs.Expanded {
+		patch.Expanded = &expanded
+	}
+	b.patchPrefs(s.day, patch)
+	return nil
 }
 
 type Command struct {
@@ -587,7 +630,8 @@ func (b *Deck) Execute(scope, version string, c Command) (Outcome, error) {
 		err = session.Undo()
 		result.Message = "已恢复删除的任务"
 	case "ignore":
-		err = s.prefs.Store(s.day.Folded, s.day.Expanded, true)
+		ignored := true
+		b.patchPrefs(s.day, localdb.Patch{Ignored: &ignored})
 		result.Message = "今天已忽略"
 	case "migrate":
 		if len(s.day.Candidates) == 0 || s.pending != nil {

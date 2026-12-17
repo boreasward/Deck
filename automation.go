@@ -3,9 +3,11 @@
 package main
 
 import (
+	"deck/internal/probe"
 	"github.com/egoist/mygo"
 	_ "github.com/egoist/mygo/plugins/automation"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -33,4 +35,9 @@ func configureDesktop(b *Deck, opts *mygo.WindowOptions) {
 			return day.Add(time.Duration(now.Hour())*time.Hour + time.Duration(now.Minute())*time.Minute + time.Duration(now.Second())*time.Second + time.Duration(now.Nanosecond()))
 		})
 	}
+}
+
+func desktopHost(home string) probe.Host {
+	bin := filepath.Join(home, ".local", "bin")
+	return probe.Host{Home: home, Dirs: []string{bin}, Env: []string{"HOME=" + home, "PATH=" + bin, "HC_SOCKET=" + filepath.Join(home, "hc.sock")}}
 }

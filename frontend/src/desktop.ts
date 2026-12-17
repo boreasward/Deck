@@ -1,6 +1,15 @@
 import { isMyGo } from 'mygo-runtime'
-import { Deck, events, type TaskRow, type Day as GoDay, type Config as GoConfig } from '../bindings/mygo'
-import type { Client, Row, Day, Config, Agent } from './client'
+import {
+  Deck,
+  events,
+  type TaskRow,
+  type Day as GoDay,
+  type Config as GoConfig,
+  type Frame as GoFrame,
+  type Runtime as GoRuntime,
+  type RuntimeInfo as GoRuntimeInfo,
+} from '../bindings/mygo'
+import type { Client, Row, Day, Config, Agent, Frame, Runtime, RuntimeInfo, Validity } from './client'
 
 // Every parent precedes its children in the Go document traversal. Never guess
 // a parent when handed an inconsistent snapshot, even for duplicate titles.
@@ -27,14 +36,46 @@ function day(raw: GoDay): Day {
     throw Error('未决批次状态无效')
   return { ...rest, rows: tree(rows), recovery: { ...recovery, action } }
 }
+const strings = (value?: string[]): string[] => value ?? []
+function runtime(raw: GoRuntime): Runtime {
+  return {
+    ...raw,
+    models: strings(raw.models),
+    args: strings(raw.args),
+    defaultModel: raw.defaultModel ?? '',
+    kind: raw.kind ?? '',
+    override: raw.override ?? '',
+  }
+}
+const validities: Validity[] = ['known', 'missing', 'unverified']
+function info(raw: GoRuntimeInfo): RuntimeInfo {
+  return {
+    ...raw,
+    models: strings(raw.models),
+    source: raw.source ?? '',
+    error: raw.error ?? '',
+    validity: validities.find((item) => item === raw.validity) ?? 'unverified',
+  }
+}
 function config(raw: GoConfig): Config {
   return {
     ...raw,
-    runtimes: raw.runtimes.map((r) => ({ models: [], args: [], defaultModel: '', ...r })),
+    runtimes: (raw.runtimes ?? []).map(runtime),
+    discovered: (raw.discovered ?? []).map(info),
   }
 }
 const statuses: Agent['status'][] = ['工作中', '等待处理', '异常', '空闲', '本轮结束', '状态未知']
 const lives: Agent['life'][] = ['存活', '已退出', '未知']
+function frame(raw: GoFrame): Frame {
+  return {
+    ...raw,
+    agents: (raw.agents ?? []).map((agent) => ({
+      ...agent,
+      status: statuses.find((item) => item === agent.status) ?? '状态未知',
+      life: lives.find((item) => item === agent.life) ?? '未知',
+    })),
+  }
+}
 let writing = false
 export const desktop: Client = {
   async today(initialize) {
@@ -68,20 +109,24 @@ export const desktop: Client = {
   async save(change) {
     return config(await Deck.save(change))
   },
+  async retrySettings() {
+    return config(await Deck.retrySettings())
+  },
+  async retryDatabase() {
+    return config(await Deck.retryDatabase())
+  },
+  async refreshRuntimes() {
+    return config(await Deck.refreshRuntimes())
+  },
+  async retryHerdr() {
+    return frame(await Deck.retryHerdr())
+  },
   async choose(key) {
     return (await Deck.choose(key)) || null
   },
   check: (key, path) => Deck.check(key, path),
   async agents() {
-    const frame = await Deck.agents()
-    return {
-      ...frame,
-      agents: frame.agents.map((a) => ({
-        ...a,
-        status: statuses.find((x) => x === a.status) ?? '状态未知',
-        life: lives.find((x) => x === a.life) ?? '未知',
-      })),
-    }
+    return frame(await Deck.agents())
   },
   subscribe(refresh) {
     // Do not reload the journal between the mutation and its verified response.
@@ -92,10 +137,12 @@ export const desktop: Client = {
     const timer = setInterval(tick, 2000)
     window.addEventListener('focus', tick)
     document.addEventListener('visibilitychange', tick)
+    const offSettings = events.settingsChanged.on(() => refresh('settings'))
     return () => {
       clearInterval(timer)
       window.removeEventListener('focus', tick)
       document.removeEventListener('visibilitychange', tick)
+      offSettings()
     }
   },
 }

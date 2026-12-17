@@ -783,7 +783,53 @@ fieldset,
 }
 .runtime {
   border-top: 1px solid var(--line);
-  padding-top: 8px;
+  padding-top: 12px;
+  display: grid;
+  gap: 4px;
+}
+.runtime .details {
+  margin-left: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+}
+.runtimeModels span span {
+  font-family: var(--code);
+  color: var(--ink);
+}
+.override,
+.candidateTools {
+  gap: 8px;
+}
+.override label,
+.candidateTools label {
+  flex: none;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+}
+.settings .override input,
+.settings .candidateTools input {
+  flex: 1;
+  width: auto;
+  min-width: 140px;
+  padding: 5px 8px;
+}
+.candidates {
+  gap: 6px;
+  margin-top: 2px;
+}
+.candidates button {
+  padding: 4px 9px;
+  font: 12px var(--code);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.candidates button[aria-pressed='true'] {
+  border-color: var(--primary);
+  background: var(--focus);
+  color: var(--primary);
 }
 @media (max-height: 680px) {
   main {

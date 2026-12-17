@@ -18,6 +18,8 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+var SettingsChanged = mygo.NewEvent[string]("settings-changed")
+
 var MigrationProgress = mygo.NewEvent[string]("migration-progress")
 
 func webWindow() mygo.WindowOptions {
@@ -33,7 +35,9 @@ func main() {
 			mygo.SetFrontend(os.DirFS(filepath.Join(filepath.Dir(file), "frontend", "production")))
 		}
 	}
-	service := newDeck(settings.DefaultDir())
+	home, _ := os.UserHomeDir()
+	service := newDesktop(home, settings.LegacyDir())
+	service.notifySettings = func() { _ = SettingsChanged.Broadcast("") }
 	defer service.close()
 	options := webWindow()
 	configureDesktop(service, &options)
@@ -41,6 +45,7 @@ func main() {
 	mygo.Bind(service)
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(options)
+		service.startServices()
 		win.OnClosed(func() { service.cancel(); mygo.App.Quit() })
 	})
 	if err := mygo.App.Run(); err != nil {
@@ -54,9 +59,8 @@ func nativeMain() {
 	cfgDir := settings.DefaultDir()
 	store, err := settings.Open(cfgDir)
 	if err != nil {
-		log.Printf("读取设置失败，使用空配置：%v", err)
-		store, _ = settings.Open("")
-		cfgDir = ""
+		log.Printf("读取设置失败：%v", err)
+		return
 	}
 
 	mygo.App.WhenReady(func() {

@@ -414,8 +414,8 @@ func TestBridgeIndependentChecks(t *testing.T) {
 	if f.Error == "" || len(f.Agents) != 1 || !f.Agents[0].Stale {
 		t.Fatal(f)
 	}
-	if _, err := b.Check("sqlitePath", t.TempDir()+"/deck.db"); err != nil {
-		t.Fatal(err)
+	if _, err := b.Check("sqlitePath", t.TempDir()+"/deck.db"); err == nil {
+		t.Fatal("不允许选择外部数据库")
 	}
 	if _, err := b.Save(Change{Type: "runtimes", Runtimes: []settings.Runtime{{ID: "a", Executable: path, Enabled: true}}, DefaultID: "a"}); err != nil {
 		t.Fatal(err)
@@ -459,7 +459,7 @@ func TestBridgeCheckReasons(t *testing.T) {
 			t.Errorf("Check(%s) = %q, %v，应说明%s", item.path, got, err, item.want)
 		}
 	}
-	slow := program("slow", "#!/bin/sh\nsleep 5\n", 0o700)
+	slow := program("slow", "#!/bin/sh\nexec /bin/sleep 5\n", 0o700)
 	if err := b.store.Update(func(c *settings.Config) error { c.HCPath = slow; return nil }); err != nil {
 		t.Fatal(err)
 	}

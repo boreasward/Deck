@@ -5,6 +5,7 @@ import userEvent from '@testing-library/user-event'
 import { Preview } from './preview/Preview'
 import { sample } from './preview/sample'
 import { App } from './App'
+import type { Change, Client } from './client'
 
 afterEach(() => {
   cleanup()
@@ -326,17 +327,148 @@ test('切库后只读，授权独立，检查失败不覆盖保存路径', async
   await user.click(button('设置'))
   const vault = await screen.findByRole('textbox', { name: '笔记库路径' })
   fireEvent.change(vault, { target: { value: 'relative' } })
-  await user.click(button('检查笔记库'))
+  await user.click(button('保存并切换'))
   await screen.findByText(/请使用绝对路径/)
+  expect(screen.getByText('/demo/演示库')).toBeTruthy()
   fireEvent.change(vault, { target: { value: '/demo/B' } })
-  await user.click(button('检查笔记库'))
-  await user.click(await screen.findByRole('button', { name: '切换到 B' }))
+  await user.click(button('保存并切换'))
+  await waitFor(() => expect(input('笔记库路径').value).toBe('/demo/B'))
   await user.click(button('Today'))
   await waitFor(() => expect(input('新增标题').disabled).toBe(true))
   await user.click(button('设置'))
   await user.click(button('允许 Deck 写入'))
   await user.click(button('Today'))
   await waitFor(() => expect(input('新增标题').disabled).toBe(false))
+})
+
+test('选库选择器确认即提交，切页后读回新笔记库', async () => {
+  const user = start()
+  await user.click(button('设置'))
+  await user.click(button('选择笔记库'))
+  await user.click(button('Today'))
+  await user.click(button('设置'))
+  await waitFor(() => expect(input('笔记库路径').value).toBe('/demo/演示库 B'))
+})
+
+test('取消选择保留当前笔记库', async () => {
+  const base = sample('今日计划').client
+  const saves: Change[] = []
+  const client: Client = {
+    ...base,
+    choose: async (key) => (key === 'vaultPath' ? null : base.choose(key)),
+    save: async (change) => {
+      saves.push(change)
+      return base.save(change)
+    },
+  }
+  const user = userEvent.setup()
+  render(<App client={client} />)
+  await screen.findByText('补安装步骤')
+  await user.click(button('设置'))
+  fireEvent.change(input('笔记库路径'), { target: { value: '/demo/草稿路径' } })
+  await user.click(button('选择笔记库'))
+  expect(saves.some((change) => change.type === 'path' && change.key === 'vaultPath')).toBe(false)
+  await user.click(button('Today'))
+  await user.click(button('设置'))
+  await waitFor(() => expect(input('笔记库路径').value).toBe('/demo/演示库'))
+})
+
+test('慢保存切库期间仍接收结果，重复提交被禁用', async () => {
+  const base = sample('今日计划').client
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => {
+    release = resolve
+  })
+  let pathSaves = 0
+  const client: Client = {
+    ...base,
+    save: async (change) => {
+      if (change.type === 'path' && change.key === 'vaultPath') {
+        pathSaves++
+        await gate
+      }
+      return base.save(change)
+    },
+  }
+  const user = userEvent.setup()
+  render(<App client={client} />)
+  await screen.findByText('补安装步骤')
+  await user.click(button('设置'))
+  fireEvent.change(input('笔记库路径'), { target: { value: '/demo/演示库 C' } })
+  await user.click(button('保存并切换'))
+  expect((screen.getByRole('button', { name: '保存并切换' }) as HTMLButtonElement).disabled).toBe(
+    true,
+  )
+  fireEvent.click(screen.getByRole('button', { name: '保存并切换' }))
+  expect(pathSaves).toBe(1)
+  await user.click(button('Today'))
+  await act(async () => {
+    release()
+    await gate
+  })
+  await user.click(button('设置'))
+  await waitFor(() => expect(input('笔记库路径').value).toBe('/demo/演示库 C'))
+})
+
+test('切换笔记库失败保留原库，重试后成功', async () => {
+  const base = sample('今日计划').client
+  let fail = true
+  const client: Client = {
+    ...base,
+    save: async (change) => {
+      if (change.type === 'path' && change.key === 'vaultPath' && fail) {
+        fail = false
+        throw Error('暂时无法保存设置')
+      }
+      return base.save(change)
+    },
+  }
+  const user = userEvent.setup()
+  render(<App client={client} />)
+  await screen.findByText('补安装步骤')
+  await user.click(button('设置'))
+  fireEvent.change(input('笔记库路径'), { target: { value: '/demo/演示库 B' } })
+  await user.click(button('保存并切换'))
+  await screen.findByText(/暂时无法保存设置/)
+  expect(screen.getByText('/demo/演示库')).toBeTruthy()
+  await user.click(button('重试'))
+  await waitFor(() => expect(input('笔记库路径').value).toBe('/demo/演示库 B'))
+  expect(screen.queryByText(/暂时无法保存设置/)).toBeNull()
+})
+
+test('配置修复后重新读取设置并恢复资源', async () => {
+  const base = sample('今日计划').client
+  let broken = true
+  let retryCalls = 0
+  const restored = vi.fn()
+  const client: Client = {
+    ...base,
+    today: async (init) => {
+      if (broken) throw Error('settings.json 无法解析')
+      restored()
+      return base.today(init)
+    },
+    settings: async () => {
+      if (broken) throw Error('settings.json 无法解析')
+      return base.settings()
+    },
+    retrySettings: async () => {
+      retryCalls++
+      broken = false
+      return base.settings()
+    },
+  }
+  render(<App client={client} />)
+  await screen.findByText('无法读取今日日记')
+  fireEvent.click(button('设置'))
+  await screen.findByText('无法读取设置')
+  expect(screen.getByText(/settings\.json 无法解析/)).toBeTruthy()
+  fireEvent.click(button('重新读取'))
+  await screen.findByText('笔记库路径')
+  expect(retryCalls).toBe(1)
+  expect(restored).toHaveBeenCalled()
+  fireEvent.click(button('Today'))
+  await screen.findByText('补安装步骤')
 })
 
 test('未选择 hc 时显示未连接，选择后失败才显示离线', async () => {
@@ -356,4 +488,29 @@ test('未选择 hc 时显示未连接，选择后失败才显示离线', async (
   expect(screen.queryByText('Herdr 离线')).toBeNull()
   fireEvent.click(button('Agents'))
   await screen.findByText('未连接 · 尚未选择 hc')
+})
+
+
+test('同日重读数据库偏好后保留草稿，展开完成区不重置已恢复的折叠', async () => {
+  const base = sample('今日计划').client
+  const day = await base.today(true)
+  const folded = [day.rows[0].id]
+  let recovered = false
+  const preferences = vi.fn(async () => {})
+  const client: Client = {
+    ...base,
+    subscribe: () => () => {},
+    today: async () => ({ ...day, folded: recovered ? folded : [], expanded: false }),
+    preferences,
+  }
+  render(<App client={client} />)
+  await screen.findByText('补安装步骤')
+  fireEvent.change(input('新增标题'), { target: { value: '保留草稿' } })
+  fireEvent.click(button('设置'))
+  recovered = true
+  fireEvent.click(button('Today'))
+  await screen.findByRole('button', { name: '展开发布准备' })
+  expect(input('新增标题').value).toBe('保留草稿')
+  fireEvent.click(button('已完成 1'))
+  expect(preferences).toHaveBeenCalledWith(day.scope, { folded, expanded: true })
 })

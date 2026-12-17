@@ -2,7 +2,6 @@ package agents
 
 import (
 	"context"
-	"errors"
 	"time"
 )
 
@@ -61,14 +60,7 @@ func (m *Monitor) Run(ctx context.Context) {
 	}
 }
 
-// errText 把轮询失败分类为可提示的文案。
+// errText 把轮询失败分类为可提示的文案，与连接诊断共用同一套归类。
 func errText(err error) string {
-	switch {
-	case errors.Is(err, errHCPath):
-		return "hc 路径无效"
-	case errors.Is(err, errHCOutput):
-		return "hc 输出无效"
-	default:
-		return "Herdr 不可达：" + err.Error()
-	}
+	return Describe(err)
 }

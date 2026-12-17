@@ -67,6 +67,28 @@ func (s *Session) Switch(path string) error {
 	return nil
 }
 
+// VaultIdentity distinguishes a replacement directory at the same path.
+func (s *Session) VaultIdentity() (journal.VaultID, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.root == nil {
+		return journal.VaultID{}, false
+	}
+	return s.root.VaultID, true
+}
+
+func (s *Session) Candidate(path string) (*Session, error) {
+	s.mu.Lock()
+	clock := s.clock
+	s.mu.Unlock()
+	next := NewSession()
+	next.SetClock(clock)
+	if err := next.Switch(path); err != nil {
+		return nil, err
+	}
+	return next, nil
+}
+
 // Authorize 授予当前库的 Deck 写入授权。
 func (s *Session) Authorize() { s.mu.Lock(); defer s.mu.Unlock(); s.Authorized = s.root != nil }
 func (s *Session) Revoke() {

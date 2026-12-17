@@ -1,0 +1,5 @@
+provider  model       context  max-out  thinking  images
+alpha     shared      200K     32K      yes       no
+beta      shared      128K     16K      no        yes
+alpha     shared      200K     32K      yes       no
+alpha     only-alpha  1M       64K      yes       yes

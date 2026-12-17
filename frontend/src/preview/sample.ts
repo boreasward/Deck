@@ -6,7 +6,9 @@ import {
   type Day,
   type Row,
   type Runtime,
+  type RuntimeInfo,
   type Frame,
+  type Validity,
 } from '../client'
 import { flatten, targets, project } from '../outline'
 
@@ -27,6 +29,9 @@ export const scenarios = [
   'Herdr 离线',
   '恢复连接',
   '无 Agent',
+  '数据库异常',
+  '部分模型信息',
+  '配置损坏',
 ] as const
 type Scenario = (typeof scenarios)[number]
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -74,13 +79,85 @@ export function sample(initial: Scenario = '今日计划') {
     args: [],
     enabled: true,
   })
+  const recompute = (info: RuntimeInfo): RuntimeInfo => {
+    let validity: Validity = 'known'
+    if (info.override) {
+      if (info.complete) validity = info.models.includes(info.override) ? 'known' : 'missing'
+      else validity = info.models.includes(info.override) ? 'known' : 'unverified'
+    } else if (!info.defaultModel) validity = 'unverified'
+    return {
+      ...info,
+      effectiveModel: info.override || info.defaultModel,
+      validity,
+    }
+  }
+  const info = (raw: Omit<RuntimeInfo, 'effectiveModel' | 'validity'>): RuntimeInfo =>
+    recompute({ ...raw, effectiveModel: '', validity: 'known' })
+  let configError = initial === '配置损坏' ? '设置文件 ~/.desk/settings.json 无法解析' : ''
   const config: Config = {
     vaultPath: '/demo/演示库',
     authorized: initial !== '只读模式',
-    sqlitePath: '/demo/deck.sqlite',
+    sqlitePath: '/demo/.desk/deck.db',
     hcPath: '/demo/bin/hc',
+    hcManual: false,
     defaultID: 'atlas',
     runtimes: [runtime('atlas'), runtime('nova')],
+    databaseError: initial === '数据库异常' ? '数据库被锁定，偏好和发现结果暂存在内存' : '',
+    discovered: [
+      info({
+        key: 'builtin:pi',
+        kind: 'pi',
+        executable: '/demo/bin/pi',
+        version: 'pi 0.5.1',
+        models: ['openai/gpt-5', 'anthropic/claude-sonnet-4'],
+        defaultModel: 'anthropic/claude-sonnet-4',
+        source: 'pi --list-models',
+        complete: true,
+        refreshedAt: 1765900000,
+        enabled: true,
+        override: '',
+        stale: false,
+        error: '',
+      }),
+      info({
+        key: 'builtin:claude',
+        kind: 'claude',
+        executable: '/demo/bin/claude',
+        version: 'claude 2.1.0',
+        models: ['sonnet', 'opus'],
+        defaultModel: 'sonnet',
+        source: '本机配置',
+        complete: false,
+        refreshedAt: 1765900000,
+        enabled: true,
+        override: '',
+        stale: false,
+        error: '',
+      }),
+    ],
+  }
+  if (initial === '部分模型信息') {
+    const claude = config.discovered.find((item) => item.kind === 'claude')!
+    Object.assign(
+      claude,
+      recompute({
+        ...claude,
+        models: ['sonnet'],
+        defaultModel: '',
+        complete: false,
+        source: '本机配置',
+      }),
+    )
+  }
+  const pathErrors: Record<string, string> = {
+    vaultPath: '模板含未知变量',
+    hcPath: 'Herdr 不可达',
+    executable: '程序不可执行',
+  }
+  const validate = (key: string, path: string) => {
+    if (!path.startsWith('/')) throw Error('请使用绝对路径')
+    if (path.includes('missing')) throw Error('文件不存在，请重新选择')
+    if (path.includes('invalid')) throw Error(pathErrors[key] ?? '路径无效')
   }
   const release = task('交付说明', done('核对版本号'), task('补安装步骤'))
   const rows = [
@@ -350,6 +427,7 @@ export function sample(initial: Scenario = '今日计划') {
       return structuredClone(frame)
     },
     async settings() {
+      if (configError) throw Error(configError)
       return structuredClone(config)
     },
     async choose(key) {
@@ -362,37 +440,47 @@ export function sample(initial: Scenario = '今日计划') {
     },
     async check(key, path) {
       await delay(100)
-      if (!path.startsWith('/')) throw Error('请使用绝对路径')
-      if (path.includes('missing')) throw Error('文件不存在，请重新选择')
-      if (path.includes('invalid'))
-        throw Error(
-          {
-            vaultPath: '模板含未知变量',
-            sqlitePath: '数据库无效，原文件已保留',
-            hcPath: 'Herdr 不可达',
-            executable: '程序不可执行',
-          }[key],
-        )
+      validate(key, path)
       if (key === 'hcPath' && frame.error) throw Error(frame.error)
       return {
         vaultPath: '01-journal/daily · YYYY-MM-DD · templates/日记.md',
         hcPath: `已连接 · ${frame.agents.length} 个 Agent`,
-        sqlitePath: '可读写',
         executable: `${path} · v2.1.0`,
-      }[key]
+      }[key as 'vaultPath' | 'hcPath' | 'executable']
     },
     async save(change) {
       if (change.type === 'runtimes') {
         config.runtimes = change.runtimes
         config.defaultID = change.defaultID
       }
+      if (change.type === 'defaultRuntime') config.defaultID = change.defaultID
+      if (change.type === 'runtimeEnabled') {
+        const item = config.discovered.find((d) => d.key === change.runtimeKey)
+        if (item) item.enabled = change.value
+        const manual = config.runtimes.find((r) => r.id === change.runtimeKey)
+        if (manual) manual.enabled = change.value
+        if (!change.value && config.defaultID === change.runtimeKey) config.defaultID = ''
+      }
+      if (change.type === 'runtimeChoice') {
+        const item = config.discovered.find((d) => d.key === change.runtimeKey)
+        if (item) Object.assign(item, recompute({ ...item, override: change.override }))
+      }
+      if (change.type === 'autoHC') {
+        config.hcManual = false
+        config.hcPath = '/demo/bin/hc'
+        frame = { ...frame, error: '' }
+        refresh('agents')
+      }
       if (change.type === 'path') {
+        validate(change.key, change.path)
         if (change.key === 'vaultPath' && change.path !== config.vaultPath) {
           archives.set(day.vault, structuredClone(day))
+          const stored = archives.get(change.path)
           delete day.recovery
+          delete day.undo
           Object.assign(
             day,
-            archives.get(change.path) ?? { rows: [], folded: [], expanded: false, candidates: [] },
+            stored ?? { rows: [], folded: [], expanded: false, candidates: [] },
           )
           day.vault = change.path
           config.authorized = false
@@ -401,6 +489,10 @@ export function sample(initial: Scenario = '今日计划') {
           refresh('today')
         }
         config[change.key] = change.path
+        if (change.key === 'hcPath') {
+          config.hcManual = true
+          refresh('agents')
+        }
       }
       if (change.type === 'authorize' && change.vault === day.vault) {
         config.authorized = change.value
@@ -409,6 +501,25 @@ export function sample(initial: Scenario = '今日计划') {
         refresh('today')
       }
       return structuredClone(config)
+    },
+    async retrySettings() {
+      configError = ''
+      return structuredClone(config)
+    },
+    async retryDatabase() {
+      config.databaseError = ''
+      return structuredClone(config)
+    },
+    async refreshRuntimes() {
+      config.discovered = config.discovered.map((item) =>
+        recompute({ ...item, refreshedAt: 1765900100, stale: false }),
+      )
+      return structuredClone(config)
+    },
+    async retryHerdr() {
+      frame = { ...frame, updated: '09:44:00', error: '' }
+      refresh('agents')
+      return structuredClone(frame)
     },
   }
   return { client, simulate }

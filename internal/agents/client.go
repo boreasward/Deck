@@ -10,6 +10,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"deck/internal/probe"
 )
 
 // Agent 是一个终端里的 Agent 展示行。
@@ -30,13 +32,83 @@ type Snapshot struct {
 	ErrorReason string
 }
 
-// Client 执行指定绝对路径的 hc。
+// Client 执行指定绝对路径的 hc；启用 ReadOnlySocket 后清单读取改走核心的
+// Unix socket（只读 terminal.list），不通过会隐式启动核心的 CLI。
 type Client struct {
-	HCPath string
+	HCPath   string
+	host     *probe.Host
+	clock    serviceClock
+	readOnly bool
 }
 
 // New 建立客户端。
 func New(hcPath string) *Client { return &Client{HCPath: hcPath} }
+
+// NewWithHost 使用受隔离的 probe.Host 执行 hc；所有命令经 Host.Run 限时运行，
+// 工作目录为用户主目录，不读取用户 shell 配置。
+func NewWithHost(hcPath string, host probe.Host) *Client {
+	h := host
+	return &Client{HCPath: hcPath, host: &h}
+}
+
+// ReadOnlySocket 启用 Unix socket 只读模式：快照与状态检查只发送 terminal.list
+// 查询，不调用会隐式启动核心的 hc CLI；只有显式启动时才执行 server start。
+func (c *Client) ReadOnlySocket() *Client {
+	if c == nil {
+		return nil
+	}
+	c.readOnly = true
+	return c
+}
+
+// run 执行固定参数并应用调用方给出的时限；错误保留归类信息、不泄露输出。
+func (c *Client) run(ctx context.Context, args ...string) ([]byte, error) {
+	if c == nil || c.HCPath == "" {
+		return nil, errHCPath
+	}
+	if c.host != nil {
+		out, err := c.host.Run(ctx, c.HCPath, args...)
+		if err != nil {
+			return out, normalizeRunError(ctx, err)
+		}
+		return out, nil
+	}
+	cmd := exec.CommandContext(ctx, c.HCPath, args...)
+	cmd.WaitDelay = 200 * time.Millisecond
+	out, err := cmd.Output()
+	if err != nil {
+		return out, normalizeRunError(ctx, err)
+	}
+	return out, nil
+}
+
+// normalizeRunError 把上下文超时/取消归一为可分类错误，同时保留底层分类。
+func normalizeRunError(ctx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if errors.Is(ctxErr, context.DeadlineExceeded) {
+			return fmt.Errorf("%w: %w", context.DeadlineExceeded, err)
+		}
+		return ctxErr
+	}
+	return err
+}
+
+// runError 区分调用方取消与内部时限；操作名前缀只用于文案定位。
+func runError(op string, parent, reqCtx context.Context, err error) error {
+	if err == nil {
+		return nil
+	}
+	if parentErr := parent.Err(); parentErr != nil && errors.Is(parentErr, context.Canceled) {
+		return parentErr
+	}
+	if errors.Is(reqCtx.Err(), context.DeadlineExceeded) && !errors.Is(err, context.DeadlineExceeded) {
+		err = fmt.Errorf("%w: %w", context.DeadlineExceeded, err)
+	}
+	return fmt.Errorf("%s: %w", op, err)
+}
 
 type hcTerminal struct {
 	Address string `json:"address"`
@@ -48,9 +120,8 @@ type hcTerminal struct {
 }
 
 type hcListing struct {
-	Terminals      []hcTerminal `json:"terminals"`
-	Machines       []any        `json:"machines"`
-	HiddenFinished bool         `json:"hidden_finished"`
+	Terminals []hcTerminal `json:"terminals"`
+	Machines  []any        `json:"machines"`
 }
 
 // statusText 把 hc 状态映射为展示文案。
@@ -95,24 +166,35 @@ func isAgent(t hcTerminal) bool {
 	return true
 }
 
-// Snapshot 执行 hc ls --all --json 并解析展示字段。
+// Snapshot 读取完整清单：默认执行 hc ls --all --json，只读 socket 模式发送
+// terminal.list JSON-RPC；两者均限时 1.5 秒并映射为同一展示结构。
 func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
-	if c == nil || c.HCPath == "" {
+	if c == nil {
 		return Snapshot{}, errHCPath
 	}
-	cmd := exec.CommandContext(ctx, c.HCPath, "ls", "--all", "--json")
-	// 超时只结束 hc 本身；它派生的子进程若仍占着输出管道，最多再等这一小段。
-	cmd.WaitDelay = 200 * time.Millisecond
-	out, err := cmd.Output()
+	if c.readOnly {
+		return c.snapshotSocket(ctx)
+	}
+	if c.HCPath == "" {
+		return Snapshot{}, errHCPath
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, lsTimeout)
+	defer cancel()
+	out, err := c.run(reqCtx, "ls", "--all", "--json")
 	if err != nil {
-		return Snapshot{}, fmt.Errorf("hc ls: %w", err)
+		return Snapshot{}, runError("hc ls", ctx, reqCtx, err)
 	}
 	var listing hcListing
 	if err := json.Unmarshal(out, &listing); err != nil {
 		return Snapshot{}, fmt.Errorf("%w: %v", errHCOutput, err)
 	}
+	return buildSnapshot(listing.Terminals), nil
+}
+
+// buildSnapshot 把 CLI 或 socket 归一后的终端列表转成展示快照。
+func buildSnapshot(terminals []hcTerminal) Snapshot {
 	snap := Snapshot{Connected: true}
-	for _, t := range listing.Terminals {
+	for _, t := range terminals {
 		if !isAgent(t) {
 			continue
 		}
@@ -129,9 +211,14 @@ func (c *Client) Snapshot(ctx context.Context) (Snapshot, error) {
 			LifeText:   lifeText(t.State),
 		})
 	}
-	return snap, nil
+	return snap
 }
 
-// 可分类的失败：路径与输出。
+// 可分类的失败：路径、输出、服务状态与只读 socket。
 var errHCPath = errors.New("hc path")
 var errHCOutput = errors.New("hc output")
+var errHCUnknown = errors.New("hc service state unknown")
+var errHCService = errors.New("hc service error")
+var errHCSocket = errors.New("hc socket")
+var errHCSocketNotRunning = errors.New("hc socket not running")
+var errHCSocketPermission = errors.New("hc socket permission")

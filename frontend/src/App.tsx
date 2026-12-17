@@ -14,30 +14,39 @@ function useResource<T>(read: (init: boolean) => Promise<T>) {
     setError('')
     setValue(v)
   }, [])
-  const reload = useCallback(
-    async (init = false) => {
+  const attempt = useCallback(
+    async (run: () => Promise<T>) => {
       const n = ++token.current
       try {
-        const v = await read(init)
-        if (n === token.current) replace(v)
+        const v = await run()
+        if (n !== token.current) return false
+        replace(v)
+        return true
       } catch (e) {
         if (n === token.current) setError(describe(e))
+        return false
       }
     },
-    [read, replace],
+    [replace],
   )
+  const reload = useCallback(
+    async (init = false) => {
+      await attempt(() => read(init))
+    },
+    [attempt, read],
+  )
+  const clear = useCallback(() => {
+    token.current++
+    setValue(undefined)
+    setError('')
+  }, [])
   useEffect(() => {
     void reload(true)
     return () => {
       token.current++
     }
   }, [reload])
-  function clear() {
-    token.current++
-    setValue(undefined)
-    setError('')
-  }
-  return { value, error, reload, replace, clear }
+  return { value, error, reload, attempt, replace, clear }
 }
 const pages = ['Today', 'Agents', '设置'] as const
 type Page = (typeof pages)[number]
@@ -46,6 +55,71 @@ export function App({ client, extras }: { client: Client; extras?: ReactNode }) 
   const day = useResource<Day>(client.today)
   const agents = useResource<Frame>(client.agents)
   const settings = useResource<Config>(client.settings)
+  const [vaultBusy, setVaultBusy] = useState(false)
+  const [vaultError, setVaultError] = useState<{ path: string; message: string }>()
+  const vault = useRef({ seq: 0, running: false })
+  const saveVault = useCallback(
+    async (path: string) => {
+      const target = path.trim()
+      if (!target) {
+        setVaultError({ path: target, message: '请输入笔记库路径' })
+        return
+      }
+      if (vault.current.running) return
+      vault.current.running = true
+      const seq = ++vault.current.seq
+      setVaultBusy(true)
+      setVaultError(undefined)
+      const previous = settings.value?.vaultPath
+      try {
+        const next = await client.save({ type: 'path', key: 'vaultPath', path: target })
+        if (seq !== vault.current.seq) return
+        settings.replace(next)
+        if (previous !== next.vaultPath) {
+          day.clear()
+          void day.reload(true)
+        }
+      } catch (e) {
+        if (seq === vault.current.seq) setVaultError({ path: target, message: describe(e) })
+      } finally {
+        if (seq === vault.current.seq) {
+          vault.current.running = false
+          setVaultBusy(false)
+        }
+      }
+    },
+    [client, day.clear, day.reload, settings.replace, settings.value?.vaultPath],
+  )
+  const update = useCallback(
+    (config: Config) => {
+      const previous = settings.value
+      settings.replace(config)
+      if (previous && previous.vaultPath !== config.vaultPath) {
+        day.clear()
+        void day.reload(true)
+      }
+      if (
+        previous &&
+        (previous.hcPath !== config.hcPath || previous.hcManual !== config.hcManual)
+      ) {
+        void agents.reload()
+      }
+      if (
+        previous &&
+        (previous.authorized !== config.authorized ||
+          (!!previous.databaseError && !config.databaseError))
+      ) {
+        void day.reload()
+      }
+    },
+    [agents.reload, day.clear, day.reload, settings.replace, settings.value],
+  )
+  const recoverSettings = useCallback(async () => {
+    if (await settings.attempt(() => client.retrySettings())) {
+      void day.reload(true)
+      void agents.reload()
+    }
+  }, [agents.reload, client.retrySettings, day.reload, settings.attempt])
   const [dark, setDark] = useState(
     () =>
       document.documentElement.dataset.theme === 'dark' ||
@@ -145,9 +219,20 @@ export function App({ client, extras }: { client: Client; extras?: ReactNode }) 
           ) : current.error ? (
             <div className="center">
               <Icon name="warn" size={30} />
-              <h2>{page === 'Today' ? '无法读取今日日记' : '读取失败'}</h2>
+              <h2>
+                {page === 'Today'
+                  ? '无法读取今日日记'
+                  : page === '设置'
+                    ? '无法读取设置'
+                    : '读取失败'}
+              </h2>
               <p role="alert">{current.error}</p>
-              <button className="primary" onClick={() => void current.reload(true)}>
+              <button
+                className="primary"
+                onClick={() =>
+                  void (page === '设置' ? recoverSettings() : current.reload(true))
+                }
+              >
                 重新读取
               </button>
               <button onClick={() => navigate('设置')}>前往设置</button>
@@ -156,12 +241,13 @@ export function App({ client, extras }: { client: Client; extras?: ReactNode }) 
             <Settings
               client={client}
               config={settings.value}
-              update={(config) => {
-                if (config.vaultPath !== settings.value?.vaultPath) day.clear()
-                settings.replace(config)
-                void day.reload(true)
-                void agents.reload()
-              }}
+              update={update}
+              saveVault={saveVault}
+              vaultBusy={vaultBusy}
+              vaultError={vaultError}
+              frame={frame}
+              agentsError={agents.error}
+              onFrame={agents.replace}
             />
           ) : (
             <div className="center" role="status">

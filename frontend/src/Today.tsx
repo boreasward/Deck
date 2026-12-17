@@ -47,6 +47,10 @@ export function Today({ client, day, replace, reload, open, authorized }: Props)
   const countdown = useCountdown(deadline),
     undo = useCountdown(day.undo?.until ?? 0)
   const [pref, setPref] = useState<Preferences>({ folded: day.folded, expanded: day.expanded })
+  const pendingPreference = useRef(0)
+  useLayoutEffect(() => {
+    if (!pendingPreference.current) setPref({ folded: day.folded, expanded: day.expanded })
+  }, [day.folded, day.expanded])
   const [limit, setLimit] = useState(5)
   const [busy, setBusy] = useState(''),
     [message, notify] = useState(''),
@@ -150,11 +154,14 @@ export function Today({ client, day, replace, reload, open, authorized }: Props)
     select(selection.filter((id) => active.includes(id)))
     if (!active.includes(anchor.current)) anchor.current = ''
     if (editor && !active.includes(editor.id)) edit(undefined)
+    pendingPreference.current = n
     void client.preferences(day.scope, next).catch((e) => {
       if (n === revision.current) {
         setPref(old)
         warn(describe(e))
       }
+    }).finally(() => {
+      if (pendingPreference.current === n) pendingPreference.current = 0
     })
   }
   function fold(id: string) {
@@ -527,6 +534,7 @@ export function Today({ client, day, replace, reload, open, authorized }: Props)
           <Icon name="enter" />
         </button>
       </div>
+      {day.preferenceWarning && <div role="alert" className="alert">{day.preferenceWarning}</div>}
       {day.readOnly && (
         <div className="alert">
           <Icon name="warn" />

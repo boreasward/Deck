@@ -23,6 +23,7 @@ export type Day = Preferences & {
   candidates: string[]
   todayVersion?: string
   migrationError?: string
+  preferenceWarning?: string
   recovery?: Recovery
   undo?: { trees: number; until: number }
 }
@@ -46,17 +47,45 @@ export type Runtime = {
   defaultModel: string
   args: string[]
   enabled: boolean
+  kind?: string
+  override?: string
 }
-export type PathKey = 'hcPath' | 'sqlitePath' | 'vaultPath'
+export type Validity = 'known' | 'missing' | 'unverified'
+export type RuntimeInfo = {
+  key: string
+  kind: string
+  executable: string
+  version: string
+  models: string[]
+  defaultModel: string
+  source: string
+  complete: boolean
+  refreshedAt: number
+  enabled: boolean
+  override: string
+  effectiveModel: string
+  validity: Validity
+  stale: boolean
+  error: string
+}
+export type PathKey = 'hcPath' | 'vaultPath'
 export type Config = Record<PathKey, string> & {
+  sqlitePath: string
   authorized: boolean
   defaultID: string
   runtimes: Runtime[]
+  databaseError: string
+  hcManual: boolean
+  discovered: RuntimeInfo[]
 }
 export type Change =
   | { type: 'path'; key: PathKey; path: string }
   | { type: 'authorize'; value: boolean; vault: string }
   | { type: 'runtimes'; runtimes: Runtime[]; defaultID: string }
+  | { type: 'defaultRuntime'; defaultID: string }
+  | { type: 'runtimeEnabled'; runtimeKey: string; value: boolean }
+  | { type: 'runtimeChoice'; runtimeKey: string; override: string }
+  | { type: 'autoHC' }
 export type Agent = {
   name: string
   address: string
@@ -81,6 +110,10 @@ export interface Client {
   choose(key: PathKey | 'executable'): Promise<string | null>
   check(key: PathKey | 'executable', path: string): Promise<string>
   save(change: Change): Promise<Config>
+  retrySettings(): Promise<Config>
+  retryDatabase(): Promise<Config>
+  refreshRuntimes(): Promise<Config>
+  retryHerdr(): Promise<Frame>
   subscribe(refresh: (area: 'today' | 'agents' | 'settings') => void): () => void
 }
 export const describe = (e: unknown) => (e instanceof Error ? e.message : String(e))

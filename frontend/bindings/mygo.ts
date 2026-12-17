@@ -15,6 +15,8 @@ export interface AgentRow {
 }
 
 export interface Change {
+  runtimeKey?: string;
+  override?: string;
   type: string;
   vault?: string;
   value?: boolean;
@@ -44,6 +46,9 @@ export interface Comparison {
 }
 
 export interface Config {
+  databaseError: string;
+  hcManual: boolean;
+  discovered: RuntimeInfo[];
   vaultPath: string;
   hcPath: string;
   sqlitePath: string;
@@ -57,6 +62,7 @@ export interface Day {
   version: string;
   todayVersion: string;
   migrationError?: string;
+  preferenceWarning?: string;
   date: string;
   yesterday: string;
   vault: string;
@@ -92,10 +98,30 @@ export interface RecoveryView {
 export interface Runtime {
   id: string;
   executable: string;
+  kind?: string;
+  override?: string;
   models?: string[];
   defaultModel?: string;
   args?: string[];
   enabled: boolean;
+}
+
+export interface RuntimeInfo {
+  key: string;
+  kind: string;
+  executable: string;
+  version: string;
+  models: string[];
+  defaultModel: string;
+  source: string;
+  complete: boolean;
+  refreshedAt: number;
+  enabled: boolean;
+  override: string;
+  effectiveModel: string;
+  validity: string;
+  stale: boolean;
+  error: string;
 }
 
 export interface TaskRow {
@@ -122,6 +148,10 @@ export const Deck = {
   choose: bind<[string], string>("Deck.Choose", (key: string) => [key]),
   execute: bind<[string, string, Command], Outcome>("Deck.Execute", (scope: string, version: string, c: Command) => [scope, version, c]),
   preferences: bind<[string, string[], boolean], void>("Deck.Preferences", (scope: string, folded: string[], expanded: boolean) => [scope, folded, expanded]),
+  refreshRuntimes: bind<[], Config>("Deck.RefreshRuntimes", () => []),
+  retryDatabase: bind<[], Config>("Deck.RetryDatabase", () => []),
+  retryHerdr: bind<[], Frame>("Deck.RetryHerdr", () => []),
+  retrySettings: bind<[], Config>("Deck.RetrySettings", () => []),
   save: bind<[Change], Config>("Deck.Save", (c: Change) => [c]),
   settings: bind<[], Config>("Deck.Settings", () => []),
   today: bind<[boolean], Day>("Deck.Today", (initialize: boolean) => [initialize]),
@@ -131,5 +161,6 @@ export const Deck = {
 
 /** Events sent by the Go side. Subscribe with `events.name.on(listener)`. */
 export const events = {
+  settingsChanged: event<string>("settings-changed"),
   migrationProgress: event<string>("migration-progress"),
 } as const;
